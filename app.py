@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import os
 from datetime import date
+import os
 
-import requests
 from flask import Flask, jsonify, render_template, request
+import requests
 
 from astrolover.service import build_observation
 
@@ -48,7 +48,15 @@ def observation():
         )
     except (requests.RequestException, ValueError) as error:
         app.logger.warning("Échec des fournisseurs AstroLover : %s", error)
-        return jsonify({"error": "Une source de données est indisponible.", "detail": str(error)}), 502
+        return (
+            jsonify(
+                {
+                    "error": "Une source de données est indisponible.",
+                    "detail": str(error),
+                }
+            ),
+            502,
+        )
     return jsonify(result)
 
 
