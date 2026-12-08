@@ -6,7 +6,7 @@ Ce README décrit la mise en œuvre dans `Partie-2/`. Le projet TP3 comporte aus
 
 ## Fonctionnalités
 
-- Carte interactive centrée sur la Suisse, avec fond OpenStreetMap et couche d’éclairage nocturne NASA Black Marble.
+- Carte interactive centrée sur la Suisse, avec fond OpenStreetMap. Les réglages occupent la moitié gauche de l’écran et la carte la moitié droite sur ordinateur.
 - Sélection d’un lieu par clic ou géolocalisation du navigateur. La géolocalisation est facultative; elle nécessite l’autorisation du navigateur.
 - Choix de la date de début de la nuit. La nuit va du coucher du Soleil ce jour-là au lever du Soleil le lendemain, en heure locale `Europe/Zurich`.
 - Graphique horaire de ciel dégagé, état de complétude des prévisions et événements lunaires.
@@ -26,7 +26,7 @@ python app.py
 
 Ouvrir ensuite <http://127.0.0.1:5000>. Pour quitter l’environnement virtuel, exécuter `deactivate`.
 
-L’application doit pouvoir accéder à Internet pour interroger ses fournisseurs et charger les ressources de la carte. Leaflet est chargé depuis un CDN; les tuiles viennent d’OpenStreetMap et de NASA GIBS.
+L’application doit pouvoir accéder à Internet pour interroger ses fournisseurs et charger les ressources de la carte. Leaflet est chargé depuis un CDN et les tuiles de fond viennent d’OpenStreetMap.
 
 ## Utilisation
 
@@ -35,18 +35,13 @@ L’application doit pouvoir accéder à Internet pour interroger ses fournisseu
 3. Lire les horaires du Soleil, le graphique de ciel dégagé, la recommandation et les informations lunaires.
 4. Utiliser le lien **Voir l’API JSON** pour ouvrir la réponse correspondant au lieu et à la date affichés.
 
-La couche Black Marble est demandée pour la veille de la date courante et sa date est affichée séparément de la nuit sélectionnée. La disponibilité des tuiles peut varier selon la date et le niveau de zoom.
-
 ## Sources de données
 
 | Source | Données utilisées | Limites dans cette version |
 | --- | --- | --- |
 | [Open-Meteo — modèles MétéoSuisse](https://open-meteo.com/en/docs/meteoswiss-api) | Couverture nuageuse horaire (`cloud_cover`) du modèle `meteoswiss_icon_seamless`, jusqu’à cinq jours. Les réponses sont mises en cache trois heures par point. | Une prévision partielle est signalée; les heures manquantes ne sont pas inventées. |
 | [MET Norway — Sunrise 3.0](https://api.met.no/weatherapi/sunrise/3.0/documentation) | Coucher et lever du Soleil, lever et coucher de la Lune et phase lunaire. Les événements sont demandés pour le jour sélectionné et le lendemain. | La phase de la Lune est affichée, mais n’entre pas dans le classement des créneaux. |
-| [NASA GIBS — Black Marble](https://gibs.earthdata.nasa.gov/) | Couche d’imagerie cartographique `VIIRS_NOAA21_GapFilled_BRDF_Corrected_DayNightBand_Radiance`. | C’est une visualisation cartographique; l’application ne lit pas la valeur scientifique au pixel, sa qualité ou sa dernière date d’observation fiable. |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Tuiles du fond de carte. | Respecter les crédits et la politique d’utilisation des tuiles. |
-
-L’éclairage représenté par satellite ne mesure pas directement le nombre d’étoiles visibles depuis un emplacement précis. Il sert de repère visuel et peut correspondre à une observation antérieure.
 
 ## API
 
@@ -106,16 +101,6 @@ export MET_NORWAY_USER_AGENT="AstroLover/1.0 (identifiant de contact du projet)"
 python app.py
 ```
 
-## Tests
-
-Les tests du service remplacent les fournisseurs par des données locales; ils ne nécessitent donc pas d’appels réseau :
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-Ils couvrent le classement des heures consécutives, le rapprochement de la météo avec la nuit et les événements lunaires, ainsi que le signalement d’une couverture prévisionnelle partielle.
-
 ## Arborescence
 
 ```text
@@ -131,5 +116,4 @@ Partie-2/
 ├── static/
 │   ├── app.js                     # Carte, interactions et affichage
 │   └── styles.css                 # Mise en page
-└── tests/test_service.py          # Tests sans réseau
 ```

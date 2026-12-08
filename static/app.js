@@ -19,20 +19,6 @@
     return `${year}-${month}-${day}`;
   }
 
-  const layerDate = new Date();
-  layerDate.setDate(layerDate.getDate() - 1);
-  const satelliteDate = localDateString(layerDate);
-  document.querySelector("#layer-date").textContent = satelliteDate;
-  L.tileLayer(
-    `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA21_GapFilled_BRDF_Corrected_DayNightBand_Radiance/default/${satelliteDate}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png`,
-    {
-      maxNativeZoom: 8,
-      maxZoom: 19,
-      opacity: 0.58,
-      attribution: '<a href="https://earthdata.nasa.gov/">NASA GIBS / Black Marble</a>',
-    },
-  ).addTo(map);
-
   let point = defaultPoint;
   const marker = L.marker([point.lat, point.lon]).addTo(map);
   let activeRequest = 0;
