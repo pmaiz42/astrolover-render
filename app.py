@@ -1,4 +1,4 @@
-"""Flask web application and JSON API for StarSpot."""
+"""Flask web application and JSON API for AstroLover."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from datetime import date
 import requests
 from flask import Flask, jsonify, render_template, request
 
-from starspot.service import build_observation
+from astrolover.service import build_observation
 
 app = Flask(__name__)
 app.config["CLEAR_SKY_THRESHOLD"] = float(os.getenv("CLEAR_SKY_THRESHOLD", "50"))
@@ -47,7 +47,7 @@ def observation():
             minimum_hours=app.config["MIN_RECOMMENDATION_HOURS"],
         )
     except (requests.RequestException, ValueError) as error:
-        app.logger.warning("Échec des fournisseurs StarSpot : %s", error)
+        app.logger.warning("Échec des fournisseurs AstroLover : %s", error)
         return jsonify({"error": "Une source de données est indisponible.", "detail": str(error)}), 502
     return jsonify(result)
 

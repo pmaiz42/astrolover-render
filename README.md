@@ -1,6 +1,6 @@
-# Partie 2 — StarSpot
+# Partie 2 — AstroLover
 
-StarSpot est une application web de préparation d’observations astronomiques en Suisse. L’utilisateur choisit une nuit et un point sur la carte; l’application affiche les horaires du Soleil et de la Lune, les prévisions horaires de ciel dégagé et un créneau candidat.
+AstroLover est une application web de préparation d’observations astronomiques en Suisse. L’utilisateur choisit une nuit et un point sur la carte; l’application affiche les horaires du Soleil et de la Lune, les prévisions horaires de ciel dégagé et un créneau candidat.
 
 Ce README décrit la mise en œuvre dans `Partie-2/`. Le projet TP3 comporte aussi `Partie-1/`, consacrée aux données des capteurs.
 
@@ -94,7 +94,7 @@ Les seuils sont configurables par variables d’environnement :
 | --- | --- | --- |
 | `CLEAR_SKY_THRESHOLD` | `50` | Minimum de ciel dégagé en pourcentage. |
 | `MIN_RECOMMENDATION_HOURS` | `2` | Durée minimale du créneau en heures consécutives. |
-| `MET_NORWAY_USER_AGENT` | `StarSpot/1.0 (UNIGE TP3 student project)` | Identifiant transmis à MET Norway. Configurez-le conformément aux exigences du fournisseur avant la remise. |
+| `MET_NORWAY_USER_AGENT` | `AstroLover/1.0 (UNIGE TP3 student project)` | Identifiant transmis à MET Norway. Configurez-le conformément aux exigences du fournisseur avant la remise. |
 | `PORT` | `5000` | Port local de l’application. |
 
 Par exemple, dans un terminal Linux ou macOS :
@@ -102,7 +102,7 @@ Par exemple, dans un terminal Linux ou macOS :
 ```bash
 export CLEAR_SKY_THRESHOLD=60
 export MIN_RECOMMENDATION_HOURS=3
-export MET_NORWAY_USER_AGENT="StarSpot/1.0 (identifiant de contact du projet)"
+export MET_NORWAY_USER_AGENT="AstroLover/1.0 (identifiant de contact du projet)"
 python app.py
 ```
 
@@ -122,7 +122,7 @@ Ils couvrent le classement des heures consécutives, le rapprochement de la mét
 Partie-2/
 ├── app.py                         # Application Flask, page web et routes HTTP
 ├── requirements.txt               # Flask et requests
-├── starspot/
+├── astrolover/
 │   ├── service.py                 # Agrégation des données et recommandation
 │   └── providers/
 │       ├── open_meteo.py          # Prévisions horaires

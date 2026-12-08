@@ -1,0 +1,1 @@
+"""AstroLover application package."""

@@ -1,1 +1,0 @@
-"""StarSpot application package."""

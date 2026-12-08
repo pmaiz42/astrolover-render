@@ -2,12 +2,12 @@ import unittest
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from starspot.service import build_observation, recommend_window
+from astrolover.service import build_observation, recommend_window
 
 LOCAL = ZoneInfo("Europe/Zurich")
 
 
-class StarSpotServiceTests(unittest.TestCase):
+class AstroLoverServiceTests(unittest.TestCase):
     def test_recommendation_requires_consecutive_qualifying_hours(self):
         hours = [
             {"time": datetime(2026, 12, 8, 22, tzinfo=LOCAL), "clear_sky": 80},

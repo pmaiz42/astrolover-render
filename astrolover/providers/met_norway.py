@@ -1,4 +1,4 @@
-"""MET Norway Sunrise API client for solar and lunar events."""
+"""MET Norway Sunrise API client for AstroLover solar and lunar events."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import requests
 LOCAL_TZ = ZoneInfo("Europe/Zurich")
 API_ROOT = "https://api.met.no/weatherapi/sunrise/3.0"
 USER_AGENT = os.getenv(
-    "MET_NORWAY_USER_AGENT", "StarSpot/1.0 (UNIGE TP3 student project)"
+    "MET_NORWAY_USER_AGENT", "AstroLover/1.0 (UNIGE TP3 student project)"
 )
 
 

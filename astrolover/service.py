@@ -1,4 +1,4 @@
-"""Join forecasts and ephemerides into a night observation plan."""
+"""Join forecasts and ephemerides into an AstroLover night observation plan."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
-from starspot.providers.met_norway import fetch_day
-from starspot.providers.open_meteo import fetch_hourly_cloud_cover
+from astrolover.providers.met_norway import fetch_day
+from astrolover.providers.open_meteo import fetch_hourly_cloud_cover
 
 LOCAL_TZ = ZoneInfo("Europe/Zurich")
 
