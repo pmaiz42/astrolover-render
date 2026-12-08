@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date
 import os
+from datetime import date
 
-from flask import Flask, jsonify, render_template, request
 import requests
+from flask import Flask, jsonify, render_template, request
 
 from astrolover.service import build_observation
 
