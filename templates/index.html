@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <meta name="description" content="Choisissez un lieu et une nuit pour préparer une observation des étoiles en Suisse.">
+    <title>StarSpot — observer les étoiles</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  </head>
+  <body>
+    <main class="layout">
+      <aside class="panel" aria-labelledby="app-title">
+        <header class="brand">
+          <div class="brand-mark" aria-hidden="true">✦</div>
+          <div>
+            <p class="eyebrow">Votre prochaine nuit claire</p>
+            <h1 id="app-title">StarSpot</h1>
+          </div>
+        </header>
+
+        <p class="intro">Choisissez un point sur la carte et une nuit pour explorer les conditions d’observation.</p>
+
+        <section class="selection" aria-label="Lieu et nuit sélectionnés">
+          <div class="place-row">
+            <div>
+              <span class="eyebrow">Lieu choisi</span>
+              <strong id="coordinates">46.2044, 6.1432</strong>
+            </div>
+            <button id="locate-button" class="icon-button" type="button" title="Utiliser ma position" aria-label="Utiliser ma position">◎</button>
+          </div>
+          <label for="night-date">Nuit du</label>
+          <input id="night-date" type="date">
+        </section>
+
+        <section class="sun-times" aria-label="Horaires du Soleil">
+          <div><span>☼</span><small>Coucher du Soleil</small><strong id="sunset">—</strong></div>
+          <div><span>↗</span><small>Lever du Soleil</small><strong id="sunrise">—</strong></div>
+        </section>
+
+        <section class="forecast-section">
+          <div class="section-heading">
+            <div><p class="eyebrow">Prévisions horaires</p><h2>Ciel dégagé</h2></div>
+            <span class="unit">%</span>
+          </div>
+          <p class="supporting">Part estimée du ciel sans nuages.</p>
+          <div id="chart" class="chart" role="img" aria-label="Prévisions horaires de ciel dégagé">
+            <p class="empty-state">Choisissez un lieu pour charger les prévisions.</p>
+          </div>
+          <p id="coverage" class="status" aria-live="polite"></p>
+        </section>
+
+        <section class="recommendation-section" aria-live="polite">
+          <p class="eyebrow">Créneau conseillé</p>
+          <h2 id="recommendation-time">En attente des prévisions</h2>
+          <p id="recommendation-explanation" class="supporting"></p>
+        </section>
+
+        <section class="moon-section">
+          <div><span class="moon-icon" aria-hidden="true">◐</span><div><p class="eyebrow">Lune</p><strong id="moon-phase">—</strong></div></div>
+          <p id="moon-events" class="supporting">Lever et coucher : —</p>
+        </section>
+
+        <footer class="panel-footer">
+          <p>Les prévisions décrivent la couverture nuageuse, pas la visibilité garantie des étoiles.</p>
+          <a href="/api/v1/observation?lat=46.2044&amp;lon=6.1432&amp;date=2026-12-08" id="api-link">Voir l’API JSON</a>
+        </footer>
+      </aside>
+
+      <section class="map-area" aria-label="Carte de la Suisse">
+        <div id="map"></div>
+        <div class="map-legend">
+          <strong>Éclairage observé par satellite</strong>
+          <div class="legend-gradient" aria-hidden="true"></div>
+          <div class="legend-labels"><span>Faible</span><span>Fort</span></div>
+          <small>Couche NASA Black Marble : <span id="layer-date">—</span></small>
+        </div>
+        <div class="map-hint">Cliquez sur la carte pour comparer un lieu</div>
+      </section>
+    </main>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+  </body>
+</html>
