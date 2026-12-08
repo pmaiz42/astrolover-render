@@ -1,38 +1,135 @@
 # Partie 2 — StarSpot
 
-StarSpot aide à choisir un lieu et une nuit en Suisse. La carte utilise les tuiles raster OpenStreetMap standard et la couche publique NASA GIBS Black Marble. Le panneau affiche les heures solaires, les prévisions de couverture nuageuse converties en ciel dégagé, un créneau candidat et les événements lunaires.
+StarSpot est une application web de préparation d’observations astronomiques en Suisse. L’utilisateur choisit une nuit et un point sur la carte; l’application affiche les horaires du Soleil et de la Lune, les prévisions horaires de ciel dégagé et un créneau candidat.
+
+Ce README décrit la mise en œuvre dans `Partie-2/`. Le projet TP3 comporte aussi `Partie-1/`, consacrée aux données des capteurs.
+
+## Fonctionnalités
+
+- Carte interactive centrée sur la Suisse, avec fond OpenStreetMap et couche d’éclairage nocturne NASA Black Marble.
+- Sélection d’un lieu par clic ou géolocalisation du navigateur. La géolocalisation est facultative; elle nécessite l’autorisation du navigateur.
+- Choix de la date de début de la nuit. La nuit va du coucher du Soleil ce jour-là au lever du Soleil le lendemain, en heure locale `Europe/Zurich`.
+- Graphique horaire de ciel dégagé, état de complétude des prévisions et événements lunaires.
+- Créneau recommandé à partir de la couverture nuageuse prévue. L’application ne garantit pas la visibilité des étoiles.
+- API JSON pour consulter les données associées à un lieu et une date.
 
 ## Installation et lancement
 
-Depuis ce dossier :
+Depuis le dossier `Partie-2/` :
 
 ```bash
 python3 -m venv .venv
-. .venv/bin/activate
+source .venv/bin/activate
 python -m pip install -r requirements.txt
 python app.py
 ```
 
-Ouvrir `http://127.0.0.1:5000`. L’API accepte par exemple :
+Ouvrir ensuite <http://127.0.0.1:5000>. Pour quitter l’environnement virtuel, exécuter `deactivate`.
 
-```text
-/api/v1/observation?lat=46.2044&lon=6.1432&date=2026-12-08
-```
+L’application doit pouvoir accéder à Internet pour interroger ses fournisseurs et charger les ressources de la carte. Leaflet est chargé depuis un CDN; les tuiles viennent d’OpenStreetMap et de NASA GIBS.
 
-Elle fusionne Open-Meteo (modèle `meteoswiss_icon_seamless`) et MET Norway Sunrise 3.0. L’heure de départ de la nuit est le coucher du Soleil à la date choisie; sa fin est le lever du Soleil le lendemain, dans `Europe/Zurich`. Les réponses indiquent les heures de prévision disponibles et signalent une couverture partielle.
+## Utilisation
 
-## Agrégations et choix provisoires
+1. Choisir une date dans le champ **Nuit du**.
+2. Cliquer sur la carte pour choisir un lieu en Suisse, ou utiliser le bouton de géolocalisation.
+3. Lire les horaires du Soleil, le graphique de ciel dégagé, la recommandation et les informations lunaires.
+4. Utiliser le lien **Voir l’API JSON** pour ouvrir la réponse correspondant au lieu et à la date affichés.
 
-Le service met en œuvre quatre traitements : fusion des séries météo et astronomiques (**fusion**), sélection des heures de nuit (**filtre**), calcul `100 − couverture nuageuse` (**transformateur**), regroupement et classement des heures consécutives (**agrégateur**).
+La couche Black Marble est demandée pour la veille de la date courante et sa date est affichée séparément de la nuit sélectionnée. La disponibilité des tuiles peut varier selon la date et le niveau de zoom.
 
-La fiche projet laisse le seuil et la durée minimale du créneau à fixer. Pour rendre la démonstration fonctionnelle, la première version emploie provisoirement un minimum de `50 %` de ciel dégagé et `2` heures consécutives. Modifiez `CLEAR_SKY_THRESHOLD` et `MIN_RECOMMENDATION_HOURS` dans l’environnement, puis consignez le choix final dans le rapport. La Lune est affichée séparément et n’influence pas encore le classement.
+## Sources de données
 
-La couche cartographique est datée séparément de la nuit sélectionnée et affiche par défaut la veille. Les tuiles peuvent ne pas être disponibles pour chaque date ou niveau de zoom. L’image GIBS est une visualisation; la lecture scientifique de valeur Black Marble au pixel, sa qualité et sa dernière observation fiable restent à valider avec Earthdata et ne sont pas simulées par l’application.
+| Source | Données utilisées | Limites dans cette version |
+| --- | --- | --- |
+| [Open-Meteo — modèles MétéoSuisse](https://open-meteo.com/en/docs/meteoswiss-api) | Couverture nuageuse horaire (`cloud_cover`) du modèle `meteoswiss_icon_seamless`, jusqu’à cinq jours. Les réponses sont mises en cache trois heures par point. | Une prévision partielle est signalée; les heures manquantes ne sont pas inventées. |
+| [MET Norway — Sunrise 3.0](https://api.met.no/weatherapi/sunrise/3.0/documentation) | Coucher et lever du Soleil, lever et coucher de la Lune et phase lunaire. Les événements sont demandés pour le jour sélectionné et le lendemain. | La phase de la Lune est affichée, mais n’entre pas dans le classement des créneaux. |
+| [NASA GIBS — Black Marble](https://gibs.earthdata.nasa.gov/) | Couche d’imagerie cartographique `VIIRS_NOAA21_GapFilled_BRDF_Corrected_DayNightBand_Radiance`. | C’est une visualisation cartographique; l’application ne lit pas la valeur scientifique au pixel, sa qualité ou sa dernière date d’observation fiable. |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright) | Tuiles du fond de carte. | Respecter les crédits et la politique d’utilisation des tuiles. |
 
-MET Norway exige un identifiant dans les requêtes. Le User-Agent par défaut identifie le projet; avant la remise, définissez `MET_NORWAY_USER_AGENT` avec l’identification/contact demandé par le fournisseur. Les fournisseurs externes doivent être accessibles depuis la machine qui exécute Flask.
+L’éclairage représenté par satellite ne mesure pas directement le nombre d’étoiles visibles depuis un emplacement précis. Il sert de repère visuel et peut correspondre à une observation antérieure.
 
-Tests sans appels réseau :
+## API
+
+### `GET /api/v1/observation`
+
+Paramètres obligatoires :
+
+| Paramètre | Format | Exemple |
+| --- | --- | --- |
+| `lat` | Latitude décimale entre -90 et 90 | `46.2044` |
+| `lon` | Longitude décimale entre -180 et 180 | `6.1432` |
+| `date` | Date ISO `YYYY-MM-DD`, début de la nuit | `2026-12-08` |
+
+Exemple :
 
 ```bash
-python -m unittest discover -s tests
+curl "http://127.0.0.1:5000/api/v1/observation?lat=46.2044&lon=6.1432&date=2026-12-08"
+```
+
+La réponse contient :
+
+- `location`, `date` et `timezone`;
+- `night.sunset` et `night.sunrise`;
+- `moon`, avec la phase et les événements lunaires dans la nuit;
+- `forecast.status` (`complete` ou `partial`), les compteurs d’heures et les valeurs horaires de couverture nuageuse et de ciel dégagé;
+- `recommendation`, ou `null` si aucun créneau ne répond aux critères;
+- `aggregation`, qui décrit les traitements appliqués.
+
+`GET /` sert l’interface et `GET /health` renvoie l’état de l’application Flask. Des paramètres invalides entraînent une réponse HTTP 400; une erreur de fournisseur externe entraîne une réponse HTTP 502.
+
+## Agrégations et recommandation
+
+Le service réalise les traitements suivants :
+
+1. **Fusion** des prévisions horaires et des éphémérides du point choisi.
+2. **Filtrage** des heures comprises dans la nuit locale, du coucher au lever du Soleil.
+3. **Transformation** de la couverture nuageuse en ciel dégagé : `100 − cloud_cover`.
+4. **Regroupement et classement** des heures consécutives admissibles.
+
+Par défaut, une heure est admissible si le ciel dégagé prévu est d’au moins `50 %`; un créneau doit comporter au moins `2` heures consécutives. Parmi les créneaux valides, le service privilégie la moyenne de ciel dégagé la plus élevée, puis la plus longue durée. Une heure manquante ou sous le seuil interrompt un créneau.
+
+Les seuils sont configurables par variables d’environnement :
+
+| Variable | Valeur par défaut | Rôle |
+| --- | --- | --- |
+| `CLEAR_SKY_THRESHOLD` | `50` | Minimum de ciel dégagé en pourcentage. |
+| `MIN_RECOMMENDATION_HOURS` | `2` | Durée minimale du créneau en heures consécutives. |
+| `MET_NORWAY_USER_AGENT` | `StarSpot/1.0 (UNIGE TP3 student project)` | Identifiant transmis à MET Norway. Configurez-le conformément aux exigences du fournisseur avant la remise. |
+| `PORT` | `5000` | Port local de l’application. |
+
+Par exemple, dans un terminal Linux ou macOS :
+
+```bash
+export CLEAR_SKY_THRESHOLD=60
+export MIN_RECOMMENDATION_HOURS=3
+export MET_NORWAY_USER_AGENT="StarSpot/1.0 (identifiant de contact du projet)"
+python app.py
+```
+
+## Tests
+
+Les tests du service remplacent les fournisseurs par des données locales; ils ne nécessitent donc pas d’appels réseau :
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Ils couvrent le classement des heures consécutives, le rapprochement de la météo avec la nuit et les événements lunaires, ainsi que le signalement d’une couverture prévisionnelle partielle.
+
+## Arborescence
+
+```text
+Partie-2/
+├── app.py                         # Application Flask, page web et routes HTTP
+├── requirements.txt               # Flask et requests
+├── starspot/
+│   ├── service.py                 # Agrégation des données et recommandation
+│   └── providers/
+│       ├── open_meteo.py          # Prévisions horaires
+│       └── met_norway.py          # Éphémérides solaires et lunaires
+├── templates/index.html           # Interface
+├── static/
+│   ├── app.js                     # Carte, interactions et affichage
+│   └── styles.css                 # Mise en page
+└── tests/test_service.py          # Tests sans réseau
 ```
