@@ -16,7 +16,6 @@ app.config["MIN_RECOMMENDATION_HOURS"] = int(
     os.getenv("MIN_RECOMMENDATION_HOURS", "2")
 )
 
-
 @app.get("/")
 def index():
     return render_template("index.html")
