@@ -39,17 +39,17 @@
           <div><span>↗</span><small>Lever du Soleil</small><strong id="sunrise">—</strong></div>
         </section>
 
-        <section class="forecast-section">
-          <div class="section-heading">
-            <div><p class="eyebrow">Prévisions horaires</p><h2>Ciel dégagé</h2></div>
-            <span class="unit">%</span>
-          </div>
-          <p class="supporting">Part estimée du ciel sans nuages.</p>
+        <details class="forecast-section">
+          <summary class="forecast-toggle">
+            <span class="eyebrow">Prévisions météo</span>
+            <span class="forecast-chevron" aria-hidden="true">⌄</span>
+          </summary>
+          <p class="supporting">Ciel dégagé prévu par heure, en pourcentage.</p>
           <div id="chart" class="chart" role="img" aria-label="Prévisions horaires de ciel dégagé">
             <p class="empty-state">Choisissez un lieu pour charger les prévisions.</p>
           </div>
           <p id="coverage" class="status" aria-live="polite"></p>
-        </section>
+        </details>
 
         <section class="recommendation-section" aria-live="polite">
           <p class="eyebrow">Créneau conseillé</p>
