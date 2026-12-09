@@ -6,9 +6,8 @@ import os
 from datetime import date
 
 import requests
-from flask import Flask, jsonify, render_template, request
-
 from astrolover.service import build_observation
+from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
 app.config["CLEAR_SKY_THRESHOLD"] = float(os.getenv("CLEAR_SKY_THRESHOLD", "50"))
