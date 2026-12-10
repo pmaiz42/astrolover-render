@@ -68,7 +68,20 @@
             <a href="/api/v1/observation?lat=46.2044&amp;lon=6.1432&amp;date=2026-12-08" id="api-link">Voir l’API JSON</a>
           </footer>
         </aside>
-        <div class="content-space" aria-hidden="true"></div>
+        <section class="content-space" aria-label="Calendrier astronomique">
+          <div class="calendar">
+            <header class="calendar-header">
+              <button id="week-previous" class="week-button" type="button" aria-label="Semaine précédente">‹</button>
+              <h2 id="week-label" aria-live="polite"></h2>
+              <button id="week-next" class="week-button" type="button" aria-label="Semaine suivante">›</button>
+              <button id="today-button" class="today-button" type="button">Aujourd’hui</button>
+            </header>
+            <p id="calendar-status" class="calendar-status" aria-live="polite"></p>
+            <div id="calendar-days" class="calendar-days" role="grid" aria-label="Jours de la semaine"></div>
+          </div>
+          <p id="event-summary-date" class="eyebrow event-summary-date"></p>
+          <div id="event-summary" class="event-summary" aria-label="Événements astronomiques du jour" aria-live="polite"></div>
+        </section>
       </div>
 
       <section class="map-area" aria-label="Carte de la Suisse">

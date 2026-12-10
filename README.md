@@ -11,6 +11,7 @@ Ce README décrit la mise en œuvre dans `Partie-2/`. Le projet TP3 comporte aus
 - Choix de la date de début de la nuit. La nuit va du coucher du Soleil ce jour-là au lever du Soleil le lendemain, en heure locale `Europe/Zurich`.
 - Graphique horaire de ciel dégagé, état de complétude des prévisions et événements lunaires.
 - Créneau recommandé à partir de la couverture nuageuse prévue. L’application ne garantit pas la visibilité des étoiles.
+- Calendrier astronomique hebdomadaire avec sélection synchronisée avec **Nuit du** et résumé des événements en français.
 - API JSON pour consulter les données associées à un lieu et une date.
 
 ## Installation et lancement
@@ -52,7 +53,10 @@ Le service gratuit peut se mettre en veille après une période d’inactivité 
 | --- | --- | --- |
 | [Open-Meteo — modèles MétéoSuisse](https://open-meteo.com/en/docs/meteoswiss-api) | Couverture nuageuse horaire (`cloud_cover`) du modèle `meteoswiss_icon_seamless`, jusqu’à cinq jours. Les réponses sont mises en cache trois heures par point. | Une prévision partielle est signalée; les heures manquantes ne sont pas inventées. |
 | [MET Norway — Sunrise 3.0](https://api.met.no/weatherapi/sunrise/3.0/documentation) | Coucher et lever du Soleil, lever et coucher de la Lune et phase lunaire. Les événements sont demandés pour le jour sélectionné et le lendemain. | La phase de la Lune est affichée, mais n’entre pas dans le classement des créneaux. |
+| [SpaceCatalog — Events API](https://spacecatalog.org/api) | Phases lunaires, pluies de météores, éclipses, conjonctions, oppositions, élongations, équinoxes/solstices et passages rapprochés. Résultats mis en cache six heures côté serveur. | Requête sans clé ni inscription; limite publiée de 60 requêtes par minute et période maximale de deux ans. Les passages d’astéroïdes sont filtrés à 20 distances lunaires et, lors du test du 10 décembre 2026, la couverture déclarée allait jusqu’au 10 avril 2028. Chaque événement conserve les informations de source et les conditions de réutilisation fournies. |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Tuiles du fond de carte. | Respecter les crédits et la politique d’utilisation des tuiles. |
+
+SpaceCatalog renvoie les événements en UTC. AstroLover les convertit en `Europe/Zurich` avant de les regrouper par jour. Les catégories et les principaux noms connus sont traduits à partir d’un dictionnaire local; les titres inconnus restent ceux de la source, avec une description générique de leur catégorie. Aucune propriété scientifique propre à un événement inconnu n’est déduite. Les événements avec une source amont gardent sa licence et son attribution; pour les événements calculés, les mentions fournies par SpaceCatalog sont conservées dans `source`.
 
 ## API
 
@@ -82,6 +86,16 @@ La réponse contient :
 - `aggregation`, qui décrit les traitements appliqués.
 
 `GET /` sert l’interface et `GET /health` renvoie l’état de l’application Flask. Des paramètres invalides entraînent une réponse HTTP 400; une erreur de fournisseur externe entraîne une réponse HTTP 502.
+
+### `GET /api/v1/events`
+
+Paramètres obligatoires `from` et `to`, au format `YYYY-MM-DD`; la période maximale est de deux ans.
+
+```bash
+curl "http://127.0.0.1:5000/api/v1/events?from=2026-12-07&to=2026-12-13"
+```
+
+La réponse contient `timezone`, la liste `events` (date et heure locale, nom, catégorie, icône, description française, URL et source), ainsi que `source` avec l’attribution et la couverture des passages rapprochés rapportées par SpaceCatalog. Le champ `events` vide indique qu’aucun événement n’est répertorié dans la période; une indisponibilité amont donne HTTP 502. La navigation entre les semaines charge seulement les événements et n’appelle pas les fournisseurs météo.
 
 ## Agrégations et recommandation
 
