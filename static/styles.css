@@ -60,10 +60,10 @@ h2 { font-size: 17px; letter-spacing: -.02em; }
 .panel-footer p { max-width: 230px; color: #84919b; font-size: 9px; line-height: 1.45; }
 .panel-footer a { flex: 0 0 auto; color: #416c82; font-size: 10px; font-weight: 650; }
 .map-area { position: relative; min-height: 0; }
-#map { position: absolute; inset: 0; background: #dce5e8; }
+#map { position: absolute; inset: 50% 0 0; background: #dce5e8; }
 @media (max-width: 760px) {
   .layout { grid-template-columns: 1fr; height: auto; min-height: 100vh; }
   .panel { gap: 16px; overflow-y: visible; padding: 20px; }
   .map-area { min-height: 58vh; }
-  #map { min-height: 58vh; }
+  #map { inset: 0; }
 }
