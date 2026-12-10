@@ -11,7 +11,7 @@
 body { margin: 0; min-width: 320px; min-height: 100vh; }
 button, input { font: inherit; }
 .layout { position: relative; height: 100vh; min-height: 640px; padding: 16px; background: #fff; }
-.content-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: 100%; height: 100%; overflow: hidden; border: 12px solid #fff; border-radius: 20px; background: #3a6581; box-shadow: 0 8px 30px #10243724; }
+.content-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: 100%; height: 100%; overflow: hidden; border-radius: 20px; background: #3a6581; box-shadow: 0 8px 30px #10243724; }
 .panel { display: flex; flex-direction: column; gap: 20px; min-height: 0; overflow-y: auto; padding: 26px 26px 18px; color: #f3f7fa; background: #3a6581; }
 .content-space { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; overflow-y: auto; padding: 22px 24px 0; background: #3a6581; }
 .calendar { flex: 0 0 auto; padding: 13px; border: 1px solid #e8edf0; border-radius: 15px; background: #fbfcfd; }
@@ -95,8 +95,8 @@ h2 { font-size: 17px; letter-spacing: -.02em; }
 .panel-footer { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin-top: auto; padding-top: 10px; border-top: 1px solid #ffffff55; }
 .panel-footer p { max-width: 230px; color: #d6e5ec; font-size: 9px; line-height: 1.45; }
 .panel-footer a { flex: 0 0 auto; color: #e9f2f6; font-size: 10px; font-weight: 650; }
-.map-area { position: absolute; z-index: 1; right: 40px; bottom: 40px; width: calc(50% - 56px); height: calc(50% - 56px); min-height: 0; overflow: hidden; padding: 12px; border: 1px solid #dfe6eb; border-radius: 20px; background: #fff; box-shadow: 0 6px 24px #10243730; }
-#map { position: absolute; inset: 12px; overflow: hidden; border-radius: 12px; background: #fff; }
+.map-area { position: absolute; z-index: 1; right: 40px; bottom: 40px; width: calc(50% - 56px); height: calc(50% - 56px); min-height: 0; overflow: hidden; padding: 0; border-radius: 20px; background: transparent; box-shadow: 0 6px 24px #10243730; }
+#map { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; background: #fff; }
 @media (max-width: 760px) {
   .layout { display: flex; flex-direction: column; gap: 12px; height: auto; min-height: 100vh; padding: 12px; }
   .content-card { display: block; height: auto; overflow: visible; border-radius: 16px; }
@@ -109,6 +109,6 @@ h2 { font-size: 17px; letter-spacing: -.02em; }
   .calendar-weekday { font-size: 8px; }
   .calendar-event-line { font-size: 8px; }
   .event-summary { grid-template-columns: 1fr; max-height: none; overflow: visible; }
-  .map-area { position: relative; right: auto; bottom: auto; width: 100%; height: 58vh; min-height: 320px; padding: 8px; border-radius: 16px; }
-  #map { inset: 8px; border-radius: 10px; }
+  .map-area { position: relative; right: auto; bottom: auto; width: 100%; height: 58vh; min-height: 320px; padding: 0; border-radius: 16px; }
+  #map { border-radius: inherit; }
 }
