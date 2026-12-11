@@ -6,6 +6,7 @@ import gzip
 import json
 from dataclasses import dataclass
 from functools import lru_cache
+from math import floor
 from pathlib import Path
 from typing import Any
 
@@ -78,41 +79,41 @@ def _longitude_delta(longitude: float, reference: float) -> float:
     return (longitude - reference + 180) % 360 - 180
 
 
+@lru_cache(maxsize=128)
+def _edge_bands(ring):
+    """Index long rings by latitude so local searches only visit crossing edges."""
+    bands = {}
+    previous = ring[-1]
+    for current in ring:
+        lower = floor(min(previous[1], current[1]) - 1e-10)
+        upper = floor(max(previous[1], current[1]) + 1e-10)
+        for band in range(lower, upper + 1):
+            bands.setdefault(band, []).append((previous, current))
+        previous = current
+    return bands
+
+
 def _ring_contains(
     ring: tuple[tuple[float, float], ...], latitude: float, longitude: float
 ) -> bool:
     inside = False
-    previous_longitude, previous_latitude = ring[-1]
-    previous_x = _longitude_delta(previous_longitude, longitude)
-
-    for current_longitude, current_latitude in ring:
+    edges = (_edge_bands(ring).get(floor(latitude), ()) if len(ring) > 128
+             else zip((ring[-1], *ring[:-1]), ring))
+    for (previous_longitude, previous_latitude), (current_longitude, current_latitude) in edges:
+        if not (min(previous_latitude, current_latitude) - 1e-10
+                <= latitude <= max(previous_latitude, current_latitude) + 1e-10):
+            continue
+        previous_x = _longitude_delta(previous_longitude, longitude)
         current_x = _longitude_delta(current_longitude, longitude)
-        cross = (
-            (current_x - previous_x) * (latitude - previous_latitude)
-            - (current_latitude - previous_latitude) * (0 - previous_x)
-        )
-        if (
-            abs(cross) < 1e-10
-            and min(previous_x, current_x) - 1e-10
-            <= 0
-            <= max(previous_x, current_x) + 1e-10
-            and min(previous_latitude, current_latitude) - 1e-10
-            <= latitude
-            <= max(previous_latitude, current_latitude) + 1e-10
-        ):
+        rise = current_latitude - previous_latitude
+        run = current_x - previous_x
+        cross = run * (latitude - previous_latitude) + rise * previous_x
+        if abs(cross) < 1e-10 and min(previous_x, current_x) - 1e-10 <= 0 <= max(previous_x, current_x) + 1e-10:
             return True
-
         if (previous_latitude > latitude) != (current_latitude > latitude):
-            intersection = previous_x + (
-                (latitude - previous_latitude)
-                * (current_x - previous_x)
-                / (current_latitude - previous_latitude)
-            )
+            intersection = previous_x + (latitude - previous_latitude) * run / rise
             if intersection > 0:
                 inside = not inside
-        previous_x = current_x
-        previous_latitude = current_latitude
-
     return inside
 
 

@@ -1,11 +1,14 @@
 from datetime import date, datetime, timedelta, timezone
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from astrolover.providers import open_meteo
 from astrolover.providers.open_meteo import Forecast, fetch_hourly_cloud_cover
+from astrolover.quota_manager import QuotaManager
 from astrolover.service import build_observation, recommend_window
+from astrolover.weather_cache import WeatherCache
 
 UTC = timezone.utc
 
@@ -193,15 +196,18 @@ class OpenMeteoProviderTests(TestCase):
         timestamp = datetime(2026, 12, 10, 12, tzinfo=UTC).timestamp()
         key = (round(-41.2865, 4), round(174.7762, 4))
         open_meteo._cache.pop(key, None)
-        with patch("astrolover.providers.open_meteo.requests.get") as mock_get:
-            mock_get.return_value.json.return_value = {
-                "timezone": "Pacific/Auckland",
-                "hourly": {"time": [timestamp], "cloud_cover": [20]},
-            }
+        with TemporaryDirectory() as temp:
+            path = f"{temp}/weather.sqlite3"
+            with patch("astrolover.providers.open_meteo.stores", return_value=(WeatherCache(path), QuotaManager(path))), patch("astrolover.providers.open_meteo._transport") as mock_get:
+                mock_get.return_value.status_code = 200
+                mock_get.return_value.json.return_value = {
+                    "timezone": "Pacific/Auckland",
+                    "hourly": {"time": [timestamp], "cloud_cover": [20]},
+                }
 
-            forecast = fetch_hourly_cloud_cover(-41.2865, 174.7762)
+                forecast = fetch_hourly_cloud_cover(-41.2865, 174.7762)
 
-        params = mock_get.call_args.kwargs["params"]
+        params = mock_get.call_args.args[0]
         self.assertEqual(params["models"], "best_match")
         self.assertEqual(params["timezone"], "auto")
         self.assertEqual(params["timeformat"], "unixtime")

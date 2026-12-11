@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from datetime import date, timedelta
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
@@ -14,7 +16,9 @@ from astrolover.best_location import (
 )
 from astrolover.events import KNOWN_NAMES, KNOWN_PLANETS, format_api_response
 from astrolover.providers.nominatim import reverse_geocode
+from astrolover.providers.open_meteo import stores
 from astrolover.providers.spacecatalog import fetch_events
+from astrolover.quota_manager import QuotaUnavailable
 from astrolover.service import build_observation
 from flask import Flask, jsonify, render_template, request
 
@@ -60,18 +64,34 @@ def observation():
             clear_sky_threshold=app.config["CLEAR_SKY_THRESHOLD"],
             minimum_hours=app.config["MIN_RECOMMENDATION_HOURS"],
         )
-    except (requests.RequestException, ValueError) as error:
-        app.logger.warning("Échec des fournisseurs AstroLover : %s", error)
-        return (
-            jsonify(
-                {
-                    "error": "Une source de données est indisponible.",
-                    "detail": str(error),
-                }
-            ),
-            502,
-        )
+    except QuotaUnavailable as error:
+        response = jsonify({"error": str(error)})
+        if error.retry_after is not None:
+            response.headers["Retry-After"] = str(error.retry_after)
+        return response, 429
+    except (requests.RequestException, sqlite3.Error, ValueError) as error:
+        app.logger.warning("Échec des fournisseurs AstroLover (%s)", type(error).__name__)
+        return jsonify({"error": "Une source de données est indisponible."}), 502
     return jsonify(result)
+
+
+def _search_token(value):
+    return UUID(value).hex if value else None
+
+
+@app.post("/api/v1/best-location/cancel")
+def cancel_best_location():
+    try:
+        token = _search_token(request.args.get("search_id"))
+    except ValueError:
+        token = None
+    if token is None:
+        return jsonify({"error": "Identifiant de recherche invalide."}), 400
+    try:
+        stores()[0].cancel_search(token)
+    except sqlite3.Error:
+        return jsonify({"error": "Annulation temporairement indisponible."}), 503
+    return "", 204
 
 
 @app.get("/api/v1/best-location")
@@ -81,6 +101,7 @@ def best_location():
         longitude = float(request.args["lon"])
         date_value = request.args["date"]
         selected_date = date.fromisoformat(date_value)
+        token = _search_token(request.args.get("search_id"))
         radius_km = int(request.args["radius_km"])
         if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
             raise ValueError("Les coordonnées sont hors limites.")
@@ -92,6 +113,7 @@ def best_location():
         return jsonify({"error": f"Paramètres invalides : {error}"}), 400
 
     try:
+        cancellation = {"cancelled": lambda: stores()[0].is_cancelled(token)} if token else {}
         result = search_best_location(
             latitude,
             longitude,
@@ -99,18 +121,11 @@ def best_location():
             radius_km,
             clear_sky_threshold=app.config["CLEAR_SKY_THRESHOLD"],
             minimum_hours=app.config["MIN_RECOMMENDATION_HOURS"],
+            **cancellation,
         )
-    except (OSError, requests.RequestException, ValueError) as error:
-        app.logger.warning("Échec de la recherche du meilleur lieu : %s", error)
-        return (
-            jsonify(
-                {
-                    "error": "La recherche météo est temporairement indisponible.",
-                    "detail": str(error),
-                }
-            ),
-            502,
-        )
+    except (OSError, sqlite3.Error, requests.RequestException, ValueError) as error:
+        app.logger.warning("Échec de la recherche du meilleur lieu (%s)", type(error).__name__)
+        return jsonify({"error": "La recherche météo est temporairement indisponible."}), 502
     return jsonify(result)
 
 

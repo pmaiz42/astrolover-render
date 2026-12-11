@@ -1,4 +1,5 @@
 from datetime import date, datetime, time, timedelta, timezone
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -9,6 +10,8 @@ from astrolover.best_location import generate_candidates, search_best_location
 from astrolover.landmask import is_land
 from astrolover.providers import open_meteo
 from astrolover.providers.open_meteo import Forecast, fetch_hourly_cloud_cover_many
+from astrolover.quota_manager import QuotaManager
+from astrolover.weather_cache import WeatherCache
 
 UTC = timezone.utc
 NIGHT_DATE = date(2026, 8, 1)
@@ -256,10 +259,6 @@ class MultiLocationForecastTests(TestCase):
     def test_fetches_multiple_locations_with_auto_timezone_and_caches_results(self):
         day = date(2026, 8, 1)
         coordinates = ((46.2044, 6.1432), (-41.2865, 174.7762))
-        for latitude, longitude in coordinates:
-            open_meteo._night_cache.pop(
-                (round(latitude, 4), round(longitude, 4), day), None
-            )
         hourly_times = [SUNSET.timestamp(), SUNRISE.timestamp()]
         daily_times = [day.isoformat(), (day + timedelta(days=1)).isoformat()]
         payloads = [
@@ -278,19 +277,18 @@ class MultiLocationForecastTests(TestCase):
             }
             for name in ("Europe/Zurich", "Pacific/Auckland")
         ]
-        with patch(
-            "astrolover.providers.open_meteo.requests.get"
-        ) as mock_get:
-            mock_get.return_value.json.return_value = payloads
+        with TemporaryDirectory() as temp:
+            path = f"{temp}/weather.sqlite3"
+            with patch.object(open_meteo, "stores", return_value=(WeatherCache(path), QuotaManager(path))), patch.object(open_meteo, "_transport") as mock_get:
+                mock_get.return_value.status_code = 200
+                mock_get.return_value.json.return_value = payloads
 
-            first = fetch_hourly_cloud_cover_many(coordinates, day)
-            second = fetch_hourly_cloud_cover_many(coordinates, day)
-            selected = open_meteo.fetch_hourly_cloud_cover(
-                *coordinates[0], night_date=day
-            )
+                first = fetch_hourly_cloud_cover_many(coordinates, day)
+                second = fetch_hourly_cloud_cover_many(coordinates, day)
+                selected = open_meteo.fetch_hourly_cloud_cover(*coordinates[0], night_date=day)
 
         self.assertEqual(mock_get.call_count, 1)
-        params = mock_get.call_args.kwargs["params"]
+        params = mock_get.call_args.args[0]
         self.assertEqual(params["timezone"], "auto")
         self.assertEqual(params["models"], "best_match")
         self.assertEqual(params["start_date"], day.isoformat())

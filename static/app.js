@@ -44,6 +44,9 @@
   let searchState = "idle";
   let searchRequestId = 0;
   let activeSearchController = null;
+  let activeSearchToken = null;
+  let cancellationActivity = 0;
+  let pageLeaving = false;
   let previousSearchOrigin = null;
   const weekCache = new Map();
   let calendarGeneration = 0;
@@ -69,9 +72,50 @@
     searchButton.textContent = busy ? "Recherche en cours…" : "Trouver un meilleur endroit";
   }
 
+  async function notifySearchCancellation(token) {
+    const url = `/api/v1/best-location/cancel?${new URLSearchParams({ search_id: token })}`;
+    const activity = cancellationActivity;
+    const retryDelays = [250, 750];
+    const retryStatuses = new Set([408, 429, 500, 502, 503, 504]);
+    const pageActive = () => !pageLeaving && document.visibilityState === "visible"
+      && activity === cancellationActivity;
+
+    for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+      if (attempt > 0 && !pageActive()) break;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3000);
+      let retryAfter = 0;
+      try {
+        const response = await fetch(url, {
+          method: "POST", keepalive: true, signal: controller.signal,
+        });
+        if (response.ok) return;
+        if (!retryStatuses.has(response.status)) break;
+        const header = response.headers.get("Retry-After");
+        if (header) {
+          retryAfter = /^\d+$/.test(header)
+            ? Number(header) * 1000 : Date.parse(header) - Date.now();
+        }
+      } catch {
+        // A network failure or attempt timeout is eligible for a bounded retry.
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (attempt === retryDelays.length || !pageActive() || retryAfter > 10000) break;
+      await new Promise((resolve) => setTimeout(
+        resolve, Math.max(retryDelays[attempt], retryAfter || 0),
+      ));
+    }
+    console.warn("Le serveur n’a pas confirmé l’annulation de la recherche.");
+  }
+
   function cancelActiveSearch(message = "") {
     if (!activeSearchController) return;
     activeSearchController.abort();
+    if (searchState === "searching" && activeSearchToken) {
+      void notifySearchCancellation(activeSearchToken);
+    }
+    activeSearchToken = null;
     activeSearchController = null;
     searchRequestId += 1;
     setSearchState("cancelled");
@@ -453,16 +497,23 @@
     } else {
       coverageMessage = `Couverture partielle : ${data.forecast.available_hours}/${data.forecast.expected_hours} heures disponibles.`;
     }
+    if (data.forecast.quality_coverage_complete === false || data.forecast.quality_available_intervals < data.forecast.quality_expected_intervals) {
+      coverageMessage += " Qualité astronomique partiellement disponible.";
+    }
+    const freshness = data.forecast.stale
+      ? `Prévision expirée en cache, récupérée il y a ${Math.floor(data.forecast.age_seconds / 60)} min.`
+      : "";
+    if (freshness) coverageMessage += ` ${freshness}`;
     document.querySelector("#coverage").textContent = coverageMessage;
     document.querySelector("#coverage").className =
-      `status${data.forecast.status === "complete" && data.night.status !== "polar_day" ? "" : " warning"}`;
+      `status${data.forecast.status === "complete" && !data.forecast.stale && data.night.status !== "polar_day" ? "" : " warning"}`;
 
     const recommendation = data.recommendation;
     document.querySelector("#recommendation-time").textContent = recommendation
       ? `${formatTime(recommendation.start)} – ${formatTime(recommendation.end)}`
       : "Aucun créneau ne répond aux critères";
     document.querySelector("#recommendation-explanation").textContent =
-      recommendation?.explanation || "Essayez une autre nuit ou un autre lieu.";
+      freshness || recommendation?.explanation || "Essayez une autre nuit ou un autre lieu.";
     const apiUrl = new URL("/api/v1/observation", window.location.origin);
     apiUrl.searchParams.set("lat", point.lat.toFixed(4));
     apiUrl.searchParams.set("lon", point.lon.toFixed(4));
@@ -518,6 +569,8 @@
     const requestId = ++searchRequestId;
     const controller = new AbortController();
     activeSearchController = controller;
+    activeSearchToken = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      (value) => value.toString(16).padStart(2, "0")).join("");
     setSearchState("searching");
     let finalState = "error";
     searchStatus.textContent = "Analyse des prévisions dans le rayon sélectionné…";
@@ -528,6 +581,7 @@
       lon: origin.lon.toFixed(4),
       date: requestedDate,
       radius_km: String(radiusKm),
+      search_id: activeSearchToken,
     });
     try {
       const response = await fetch(`/api/v1/best-location?${query}`, {
@@ -552,7 +606,7 @@
         if (!Number.isFinite(latitude) || Math.abs(latitude) > 90
           || !Number.isFinite(longitude) || Math.abs(longitude) > 180
           || !Number.isFinite(data.best_location.distance_km)
-          || !Number.isFinite(data.improvement?.estimated_clear_hours)) {
+          || !Number.isFinite(data.improvement?.estimated_quality_hours ?? data.improvement?.estimated_clear_hours)) {
           throw new Error("Emplacement proposé invalide.");
         }
         previousSearchOrigin = origin;
@@ -576,9 +630,11 @@
         }
         finalState = "success";
         const distance = data.best_location.distance_km.toFixed(1);
-        const improvement = data.improvement.estimated_clear_hours.toFixed(2);
+        const quality = data.improvement.estimated_quality_hours;
+        const improvement = (quality ?? data.improvement.estimated_clear_hours).toFixed(2);
+        const metric = quality == null ? "h de ciel dégagé" : "h équiv. de qualité astronomique";
         searchStatus.textContent =
-          `${distance} km · amélioration estimée : +${improvement} h de ciel dégagé`;
+          `${distance} km · gain estimé : +${improvement} ${metric}${data.partial ? " · Recherche partielle" : ""}`;
         searchStatus.className = "search-status";
       } else {
         finalState = data.status === "weather_unavailable" ? "error" : "no_result";
@@ -595,11 +651,21 @@
     } finally {
       if (requestId === searchRequestId) {
         activeSearchController = null;
+        activeSearchToken = null;
         setSearchState(finalState);
       }
     }
   }
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") cancellationActivity += 1;
+  });
+  window.addEventListener("pagehide", () => {
+    pageLeaving = true;
+    cancellationActivity += 1;
+    cancelActiveSearch();
+  });
+  window.addEventListener("pageshow", () => { pageLeaving = false; });
   window.addEventListener("resize", () => map.invalidateSize({ pan: false }));
   if ("ResizeObserver" in window) {
     new ResizeObserver(() => map.invalidateSize({ pan: false }))

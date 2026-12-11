@@ -4,12 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
+from time import time as wall_time
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from astrolover.events import MOON_ICONS
 from astrolover.providers.met_norway import fetch_moon_day
 from astrolover.providers.open_meteo import Forecast, fetch_hourly_cloud_cover_many
+from astrolover.scoring import (
+    best_quality_window,
+    quality_coverage_complete,
+    quality_intervals,
+)
 
 UTC = timezone.utc
 
@@ -243,12 +249,23 @@ def build_observation(
         {"time": item["_time"], "clear_sky": item["clear_sky"]}
         for item in hourly
     ]
-    recommendation = recommend_window(
-        recommendation_hours,
-        clear_sky_threshold,
-        minimum_hours,
-        night_end=sunrise,
-    )
+    if forecast.enriched:
+        intervals = quality_intervals(
+            forecast, sunset.astimezone(UTC) if sunset else None,
+            sunrise.astimezone(UTC) if sunrise else None, latitude, longitude,
+        )
+        quality_by_time = {entry["time"]: entry["quality"] for entry in intervals}
+        for item in hourly:
+            quality = quality_by_time.get(item["_time"])
+            item["astronomical_quality"] = round(quality, 1) if quality is not None else None
+        recommendation = best_quality_window(
+            intervals, clear_sky_threshold, minimum_hours, local_timezone
+        )
+    else:
+        intervals = []
+        recommendation = recommend_window(
+            recommendation_hours, clear_sky_threshold, minimum_hours, night_end=sunrise
+        )
 
     moon_events = {
         "moonrise": [],
@@ -303,6 +320,21 @@ def build_observation(
             ),
             "expected_hours": len(hourly),
             "hours": response_hours,
+            "quality_available_intervals": sum(entry["quality"] is not None for entry in intervals),
+            "quality_expected_intervals": len(intervals),
+            "quality_coverage_complete": (
+                quality_coverage_complete(
+                    intervals, sunset.astimezone(UTC), sunrise.astimezone(UTC)
+                ) if forecast.enriched and sunset and sunrise else None
+            ),
+            "stale": forecast.stale,
+            "fetched_at": (datetime.fromtimestamp(forecast.fetched_at, UTC).isoformat()
+                           if forecast.fetched_at is not None else None),
+            "age_seconds": (max(0, int(wall_time() - forecast.fetched_at))
+                            if forecast.fetched_at is not None else None),
+            "weather_grid": {"latitude": forecast.latitude, "longitude": forecast.longitude,
+                             "elevation_m": forecast.elevation, "model": forecast.model,
+                             "units": dict(forecast.hourly_units)},
         },
         "recommendation": recommendation,
         "aggregation": [
