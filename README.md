@@ -28,7 +28,9 @@ python app.py
 
 Ouvrir ensuite <http://127.0.0.1:5000>. Pour quitter l’environnement virtuel, exécuter `deactivate`.
 
-L’application doit pouvoir accéder à Internet pour interroger ses fournisseurs et charger les ressources de la carte. Leaflet est chargé depuis un CDN et les tuiles de fond viennent d’OpenStreetMap.
+L’application doit pouvoir accéder à Internet pour interroger ses fournisseurs et charger les tuiles de fond. Leaflet 1.9.4 et ses images d’origine sont servis avec l’application depuis `static/vendor/leaflet-1.9.4/`. La licence BSD-2-Clause et sa notice figurent dans ce dossier. Les ressources versionnées sont mises en cache par le navigateur pendant un an. Les fichiers applicatifs dont l’URL ne change pas conservent leur politique de revalidation.
+
+Le navigateur charge les tuiles raster directement auprès d’OpenStreetMap par défaut. `MAP_TILE_URL` permet de configurer un autre modèle HTTPS contenant `{z}`, `{x}` et `{y}`. Si le fournisseur change, vérifier ses conditions et l’attribution applicable. Aucun stockage local de tuiles en dehors du cache HTTP du navigateur. [Politique des tuiles OSMF](https://operations.osmfoundation.org/policies/tiles/)
 
 ## Déploiement public sur Render
 
@@ -56,10 +58,10 @@ Le service gratuit peut se mettre en veille après une période d’inactivité 
 | --- | --- | --- |
 | [Open-Meteo — Forecast API](https://open-meteo.com/en/docs) | Best Match et fuseau automatique. Couverture nuageuse totale et par couche, visibilité (m), humidité relative (%), précipitations (mm), état jour/nuit, lever et coucher du Soleil, coordonnées météo et altitude. | Jusqu’à huit jours par requête selon la date. Les valeurs absentes restent indisponibles. |
 | [Natural Earth — land et lakes](https://github.com/martynafford/natural-earth-geojson/tree/master/50m/physical) | Masque local compressé des terres et des grands lacs à l’échelle 1:50m, utilisé pour écarter les candidats en eau sans requête par point. Les données Natural Earth sont dans le domaine public. | Données géographiques généralisées : petites îles, petites rivières et petits lacs peuvent être absents. Le filtre ne garantit pas l’accès physique au lieu. |
-| [MET Norway — Sunrise 3.0](https://api.met.no/weatherapi/sunrise/3.0/documentation) | Lever et coucher de la Lune et phase lunaire, avec l’offset du fuseau local. Les événements sont demandés pour le jour sélectionné et le lendemain. | Les jours polaires sont signalés séparément; pendant la nuit polaire, l’analyse porte sur toute la journée locale. La phase affichée provient de MET Norway. Le score utilise les éphémérides locales d’Astronomy Engine. |
-| [SpaceCatalog — Events API](https://spacecatalog.org/api) | Phases lunaires, pluies de météores, éclipses, conjonctions, oppositions, élongations, équinoxes/solstices et passages rapprochés. Résultats mis en cache six heures côté serveur. | Requête sans clé ni inscription; limite publiée de 60 requêtes par minute et période maximale de deux ans. Les passages d’astéroïdes sont filtrés à 20 distances lunaires et, lors du test du 10 décembre 2026, la couverture déclarée allait jusqu’au 10 avril 2028. Chaque événement conserve les informations de source et les conditions de réutilisation fournies. |
+| [MET Norway — Sunrise 3.0](https://api.met.no/weatherapi/sunrise/3.0/documentation) | Lever et coucher de la Lune et phase lunaire, avec l’offset du fuseau local. Les événements sont demandés pour le jour sélectionné et le lendemain. | Les jours polaires sont signalés séparément; pendant la nuit polaire, l’analyse porte sur toute la journée locale. La phase affichée provient de MET Norway quand elle est disponible. Astronomy Engine fournit le secours lunaire et solaire. Le score utilise les éphémérides locales d’Astronomy Engine. |
+| [SpaceCatalog — Events API](https://spacecatalog.org/api) | Phases lunaires, pluies de météores, éclipses, conjonctions, oppositions, élongations, équinoxes/solstices et passages rapprochés. Cache SQLite partagé, par blocs UTC et avec une fraîcheur adaptée à chaque famille. | Requête sans clé ni inscription; limite publiée de 60 requêtes par minute et période maximale de deux ans. Les passages d’astéroïdes sont filtrés à 20 distances lunaires et, lors du test du 10 décembre 2026, la couverture déclarée allait jusqu’au 10 avril 2028. Chaque événement conserve les informations de source et les conditions de réutilisation fournies. |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Tuiles du fond de carte. | Respecter les crédits et la politique d’utilisation des tuiles. |
-| [OpenStreetMap Nominatim](https://nominatim.org/release-docs/latest/api/Reverse/) | Point d’intérêt, bâtiment, rue ou lieu-dit le plus précis disponible, puis quartier/localité et pays; résultats mis en cache 24 heures. | Service public gratuit limité à une requête par seconde. Les coordonnées sont transmises à Nominatim pour cette recherche et l’attribution OpenStreetMap doit être conservée. |
+| [OpenStreetMap Nominatim](https://nominatim.org/release-docs/latest/api/Reverse/) | Point d’intérêt, bâtiment, rue ou lieu-dit le plus précis disponible, puis quartier/localité et pays; résultats confirmés mis en cache 30 jours, absences confirmées 24 heures. | Géocodage des lieux publics sélectionnés, avec cadence partagée entre workers et attribution OpenStreetMap. |
 
 SpaceCatalog renvoie les événements en UTC. AstroLover les convertit dans le fuseau horaire du lieu sélectionné avant de les regrouper par jour. Les catégories et les principaux noms connus sont traduits à partir d’un dictionnaire local; les titres inconnus restent ceux de la source, avec une description générique de leur catégorie. Aucune propriété scientifique propre à un événement inconnu n’est déduite. Les événements avec une source amont gardent sa licence et son attribution; pour les événements calculés, les mentions fournies par SpaceCatalog sont conservées dans `source`.
 
@@ -81,16 +83,22 @@ Exemple :
 curl "http://127.0.0.1:5000/api/v1/observation?lat=46.2044&lon=6.1432&date=2026-12-08"
 ```
 
-La réponse contient :
+La réponse HTTP 200 conserve les données disponibles même si un fournisseur est en panne.
 
-- `location`, `date` et `timezone`;
-- `night.status` (`normal`, `polar_day`, `polar_night` ou `unavailable`), `night.sunset` et `night.sunrise`; pendant une nuit polaire, `analysis_start` et `analysis_end` délimitent la journée analysée;
-- `moon`, avec la phase et les événements lunaires dans la nuit;
-- `forecast.status` (`complete` ou `partial`), les valeurs horaires de couverture nuageuse, de ciel dégagé et de qualité astronomique. `stale`, `fetched_at` et `age_seconds` indiquent la fraîcheur.
-- `recommendation`, ou `null` si aucun créneau ne répond aux critères;
-- `aggregation`, qui décrit les traitements appliqués.
+- `location`, `date` et `timezone` identifient le lieu, la date et le fuseau utilisé. `timezone_source` indique `open_meteo`, `known` (fuseau IANA en cache pour les mêmes coordonnées), `offline_approximate` ou `utc_fallback`.
+- `night.status` vaut `normal`, `polar_day`, `polar_night` ou `unavailable`. `night.sunset` et `night.sunrise` donnent les horaires disponibles. Pendant une nuit polaire, `analysis_start` et `analysis_end` délimitent la journée analysée. `night.source` indique `open_meteo`, `local` ou `unavailable`.
+- `moon` contient la phase et les événements de la nuit. `source` vaut `met_norway`, `local`, `mixed` ou `unavailable`. `phase_source` précise la provenance de la phase. `phase_value` est un angle en degrés. `illuminated_fraction` est une fraction de 0 à 1 lorsqu’elle est calculée localement. Pour chaque journée, `days` expose `met_status` (`fresh`, `cached`, `expired`, `unavailable`) et, selon le cas, `fetched_at`, `error` et `retry_at`. Les horodatages de fraîcheur et de reprise MET sont en secondes Unix.
+- `forecast.status` vaut `complete`, `partial` ou `unavailable`. Les champs `stale`, `fetched_at` et `age_seconds` décrivent la fraîcheur des prévisions. En cas de panne, `forecast.error.code` indique la cause et `retry_after_seconds` est présent en cas de suspension connue du quota.
+- `recommendation` vaut `null` si aucun créneau ne répond aux critères ou si la météo est indisponible.
+- `aggregation` décrit les traitements appliqués.
 
-`GET /` sert l’interface et `GET /health` renvoie l’état de l’application Flask. Des paramètres invalides entraînent une réponse HTTP 400; une erreur de fournisseur externe entraîne une réponse HTTP 502.
+Des paramètres invalides entraînent une réponse HTTP 400. `GET /` sert l’interface et `GET /health` donne l’état de l’application.
+
+#### Cache lunaire et secours local
+
+Le cache MET SQLite est partagé entre les workers qui utilisent le même fichier. `MET_NORWAY_CACHE_DB` permet de sélectionner ce fichier. Par défaut, il se trouve dans le dossier temporaire système. `MET_NORWAY_CACHE_CAPACITY` fixe la capacité des réponses journalières à 512 par défaut. Le fichier et les verrous associés doivent être accessibles en écriture. Sur un stockage éphémère, le cache peut être perdu au redémarrage. L’admission des requêtes est espacée de 110 ms sur une instance partagée. Les quotas et le stockage Open-Meteo sont indépendants.
+
+Le client tient compte de la fraîcheur HTTP et de `Retry-After`. Lorsqu’une réponse n’indique aucun délai exploitable, la durée de fraîcheur de secours est de six heures. Les données MET expirées ou indisponibles laissent place aux calculs locaux pour les plages concernées. La résolution géographique hors ligne utilise les points de référence IANA fournis par le système. Elle indique une estimation et utilise UTC lorsqu’aucun voisin fiable n’est disponible. Les horaires astronomiques locaux dépendent des conventions du modèle et peuvent différer de ceux publiés par MET Norway.
 
 ### `GET /api/v1/best-location`
 
@@ -117,11 +125,20 @@ Le paramètre facultatif `search_id` accepte un UUID. `POST /api/v1/best-locatio
 
 ### `GET /api/v1/location`
 
-Paramètres obligatoires `lat` et `lon` (coordonnées décimales). La réponse contient `name`, `country` et `source`; les valeurs de nom peuvent être `null` si aucun lieu nommé n’est disponible. Les recherches sont mises en cache et limitées pour respecter les conditions d’utilisation de Nominatim.
+Paramètres obligatoires `lat` et `lon` (coordonnées décimales). La réponse contient `name`, `locality`, `country` et `source`. Une absence confirmée renvoie des libellés `null`. Une suspension, un créneau indisponible ou une panne renvoie HTTP 503 et l’interface conserve les coordonnées. Réserver cette route aux lieux publics.
 
 ```bash
 curl "http://127.0.0.1:5000/api/v1/location?lat=46.2044&lon=6.1432"
 ```
+
+#### Configuration Nominatim
+
+- `NOMINATIM_URL` contient l’URL de l’endpoint inverse. Sa valeur par défaut pointe vers le service public. Une valeur vide désactive le géocodage. Changer cette valeur permet d’utiliser une instance ou une passerelle compatible JSONv2 sans mettre à jour le client.
+- `NOMINATIM_USER_AGENT` permet de configurer l’identification d’AstroLover. Conserver l’attribution et respecter les conditions ODbL. Le plafond public d’une requête par seconde s’applique à l’ensemble de l’application. [Politique Nominatim](https://operations.osmfoundation.org/policies/nominatim/) · [Licence des données](https://www.openstreetmap.org/copyright)
+- `NOMINATIM_CACHE_DIR` désigne un répertoire privé accessible en écriture et partagé par tous les workers d’une même instance Linux. Par défaut, il se trouve dans le dossier temporaire du système. Utiliser un volume persistant pour survivre à une recréation de l’instance. Ne pas supprimer le verrou ou la base pendant que des workers tournent.
+- Le cache contient jusqu’à 5 000 entrées. La coordination autorise un envoi en vol et attend au moins 1,2 s après la fin d’un envoi avant d’en admettre un autre. Une réservation survit temporairement à l’arrêt du worker. Un 403 suspend le fournisseur jusqu’à investigation. Après correction, l’exploitant peut retirer la suspension de la table `suspension` du SQLite en arrêtant les workers au préalable.
+- Des réplicas indépendants, des déploiements qui se chevauchent ou un poste de développement actif en parallèle exigent une passerelle expéditrice commune, ou la désactivation du service public sur tous les autres points d’envoi. En cas de coordination locale indisponible, le géocodage renvoie un 503.
+- Le navigateur utilise un nom local au démarrage. Il garde les positions GPS et les recommandations dérivées en coordonnées. La résolution d’un nom ne retarde pas l’application d’une recommandation. Le cache ne conserve que les libellés, leurs dates de validité et une clé dérivée. Configurer les éventuels journaux du proxy et de Gunicorn pour omettre la chaîne de requête de cette route.
 
 ### `GET /api/v1/events`
 
@@ -131,7 +148,17 @@ Paramètres obligatoires `from` et `to`, au format `YYYY-MM-DD`; la période max
 curl "http://127.0.0.1:5000/api/v1/events?from=2026-12-07&to=2026-12-13&timezone=Europe%2FZurich"
 ```
 
-La réponse contient `timezone`, la liste `events` (date et heure locale, nom, catégorie, icône, description française, URL et source), ainsi que `source` avec l’attribution et la couverture des passages rapprochés rapportées par SpaceCatalog. Le champ `events` vide indique qu’aucun événement n’est répertorié dans la période; une indisponibilité amont donne HTTP 502. La navigation entre les semaines charge seulement les événements et n’appelle pas les fournisseurs météo.
+La réponse contient `timezone`, la liste `events` (date et heure locale, nom, catégorie, icône, description française, URL et source), ainsi que `source` avec l’attribution et la couverture des passages rapprochés. Les jours civils sont convertis en intervalles UTC semi-ouverts. La restitution est triée par instant UTC avant regroupement à l’écran.
+
+`calendar.status` distingue `complete`, `partial`, `expired` et `unavailable`. Une liste vide correspond à une absence confirmée uniquement lorsque la couverture est complète. Une indisponibilité sans données utilisables donne HTTP 502. `calendar.source` indique `live` ou `cache`, `expires_at` est une échéance Unix en secondes, `coverage` expose les manques par famille et `blocks` expose les dates de collecte et d’expiration, la provenance et les métadonnées JPL reçues. Les informations orbitales, leur couverture et la fraîcheur locale restent distinctes. Le calendrier global ne détermine pas la visibilité depuis le lieu choisi.
+
+#### Cache SpaceCatalog
+
+- À froid, les catégories manquantes peuvent partager un bloc mensuel UTC, y compris les passages d’astéroïdes. Au renouvellement, le client demande seulement les catégories et les jours consultés qui manquent. Le cache réutilise les intersections fraîches même si la zone change. Les résultats sont chargés à la demande.
+- `SPACECATALOG_CACHE_DIR` désigne le répertoire privé partagé par les workers Linux. Le dossier temporaire du système est utilisé par défaut. Un volume persistant est nécessaire pour conserver SQLite lors de la recréation de l’instance. Les paramètres `SPACECATALOG_CACHE_BLOCKS` et `SPACECATALOG_CACHE_BYTES` bornent les données utiles à 120 blocs et 16 Mio par défaut. La base et le journal SQLite demandent un espace supplémentaire.
+- `SPACECATALOG_COMPUTED_TTL`, `SPACECATALOG_SHOWERS_TTL` et `SPACECATALOG_FLYBYS_TTL` s’expriment en secondes. Leurs valeurs de secours sont 30 jours, 7 jours et 6 heures. Les directives HTTP applicables priment. Les validateurs reçus sont utilisés pour une représentation identique. Un 304 est traité sans relire de JSON. La campagne réelle a observé `Last-Modified` et une fraîcheur partagée de cinq heures. Le comportement 304 réel reste à vérifier.
+- `SPACECATALOG_REQUESTS_PER_MINUTE` peut abaisser le plafond local de 40 envois par minute. Le verrou partagé limite à un seul transport actif et la suspension amont est partagée. Ce mécanisme coordonne les workers d’une même instance. Le quota externe peut aussi être consommé par d’autres clients partageant la sortie réseau.
+- Si un bloc groupé atteint 500 résultats ou ne permet pas d’établir la couverture JPL de la fenêtre consultée, les passages rapprochés sont redemandés sur cette seule fenêtre. En cas de troncature, les autres catégories sont récupérées séparément. La subdivision temporelle est limitée à deux niveaux, et un chargement à douze départs. Les jours hors couverture JPL restent inconnus. Les réponses réelles de décembre 2026 indiquent une borne supérieure JPL, ce qui laisse la couverture partielle tant que la borne inférieure manque. Aucun chargement de calendrier ne conditionne l’affichage du bulletin ni la fin de la recherche.
 
 ## Qualité d’observation
 

@@ -245,7 +245,7 @@ def format_api_response(
         for event in localized
         if start_date.isoformat() <= event["date"] <= end_date.isoformat()
     ]
-    localized.sort(key=lambda event: event["time"])
+    localized.sort(key=lambda event: datetime.fromisoformat(event["time"]).timestamp())
     release = payload.get("release")
     attribution = payload.get("attribution")
     return {
@@ -253,6 +253,7 @@ def format_api_response(
         "to": end_date.isoformat(),
         "timezone": timezone_name,
         "events": localized,
+        **({"calendar": payload["calendar"]} if "calendar" in payload else {}),
         "source": {
             "name": "SpaceCatalog.org",
             "url": SPACE_CATALOG_URL,

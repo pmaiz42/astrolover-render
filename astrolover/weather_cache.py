@@ -199,6 +199,16 @@ class WeatherCache:
             )
         )
 
+    def known_timezone(self, coord):
+        latitude, longitude = coordinate_key(*coord)
+        with closing(self.connect()) as db:
+            row = db.execute(
+                """SELECT tz FROM weather WHERE schema=? AND lat=?
+                   AND (lon=? OR (?=-180 AND lon=180)) ORDER BY fetched DESC LIMIT 1""",
+                (CACHE_SCHEMA, latitude, longitude, longitude),
+            ).fetchone()
+        return row[0] if row else None
+
     def cancel_search(self, token):
         now = self.clock()
         with closing(self.connect()) as db, db:

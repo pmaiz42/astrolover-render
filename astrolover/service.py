@@ -2,20 +2,31 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
 from time import time as wall_time
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
+import requests
+
+from astrolover.astronomy import local_solar_night
 from astrolover.events import MOON_ICONS
+from astrolover.lunar_observation import lunar_observation
 from astrolover.providers.met_norway import fetch_moon_day
-from astrolover.providers.open_meteo import Forecast, fetch_hourly_cloud_cover_many
+from astrolover.providers.open_meteo import (
+    Forecast,
+    fetch_hourly_cloud_cover_many,
+    stores,
+)
+from astrolover.quota_manager import QuotaUnavailable
 from astrolover.scoring import (
     best_quality_window,
     quality_coverage_complete,
     quality_intervals,
 )
+from astrolover.timezones import resolve_timezone, valid_zone
 
 UTC = timezone.utc
 
@@ -91,8 +102,7 @@ def recommend_window(
         consecutive = (
             current
             and (
-                hour["time"].astimezone(UTC)
-                - current[-1]["time"].astimezone(UTC)
+                hour["time"].astimezone(UTC) - current[-1]["time"].astimezone(UTC)
             ).total_seconds()
             == 3600
         )
@@ -119,9 +129,8 @@ def recommend_window(
         if duration < minimum_hours:
             continue
         total = sum(
-            hour["clear_sky"] * min(
-                1, (end - hour["time"].astimezone(UTC)).total_seconds() / 3600
-            )
+            hour["clear_sky"]
+            * min(1, (end - hour["time"].astimezone(UTC)).total_seconds() / 3600)
             for hour in group
         )
         valid.append((total / duration, duration, group, end))
@@ -154,7 +163,8 @@ def forecast_night(
         return "normal", forecast.sunset, forecast.sunrise
 
     daylight = [
-        value for instant, value in forecast.is_day
+        value
+        for instant, value in forecast.is_day
         if instant.astimezone(local_timezone).date() == selected_date
     ]
     if daylight and all(value == 1 for value in daylight):
@@ -174,30 +184,62 @@ def build_observation(
     night_date: date,
     *,
     weather_provider: Callable[[float, float], Forecast] | None = None,
-    astronomy_provider: Callable[[float, float, date, str], dict[str, Any]] | None = None,
+    astronomy_provider: Callable[[float, float, date, str], dict[str, Any]]
+    | None = None,
     clear_sky_threshold: float = 50,
     minimum_hours: int = 2,
 ) -> dict[str, Any]:
     next_date = night_date + timedelta(days=1)
-    forecast = (
-        fetch_hourly_cloud_cover_many([(latitude, longitude)], night_date)[0]
-        if weather_provider is None
-        else weather_provider(latitude, longitude)
-    )
+    forecast = None
+    weather_error = None
+    timezone_source = "open_meteo"
     try:
-        local_timezone = ZoneInfo(forecast.timezone)
-    except (ValueError, ZoneInfoNotFoundError) as error:
-        raise ValueError("Open-Meteo a renvoyé un fuseau horaire invalide.") from error
-    ephemerides = astronomy_provider or fetch_moon_day
-    first_day = ephemerides(
-        latitude, longitude, night_date, forecast.timezone
-    )
-    second_day = ephemerides(
-        latitude, longitude, next_date, forecast.timezone
-    )
+        forecast = (
+            fetch_hourly_cloud_cover_many([(latitude, longitude)], night_date)[0]
+            if weather_provider is None
+            else weather_provider(latitude, longitude)
+        )
+    except QuotaUnavailable as error:
+        weather_error = {"code": "quota", "retry_after_seconds": error.retry_after}
+    except (requests.RequestException, OSError, sqlite3.Error, ValueError):
+        weather_error = {"code": "upstream_unavailable"}
+
+    local_timezone = valid_zone(forecast.timezone) if forecast else None
+    if local_timezone is None:
+        known = None
+        try:
+            known = stores()[0].known_timezone((latitude, longitude))
+        except (OSError, sqlite3.Error):
+            pass
+        local_timezone, timezone_source = resolve_timezone(latitude, longitude, known)
+        if weather_error is None:
+            weather_error = {"code": "invalid_timezone"}
+    weather_available = weather_error is None
+    if not weather_available:
+        forecast = Forecast(local_timezone.key, ())
+    solar_source = "open_meteo"
     if astronomy_provider is None:
-        night_status, sunset, sunrise = forecast_night(forecast, night_date, local_timezone)
+        night_status, sunset, sunrise = forecast_night(
+            forecast, night_date, local_timezone
+        )
+        if night_status == "unavailable":
+            solar_source = "local"
+            try:
+                night_status, sunset, sunrise = local_solar_night(
+                    latitude, longitude, night_date, local_timezone
+                )
+            except (ValueError, OverflowError, ArithmeticError):
+                night_status, sunset, sunrise = "unavailable", None, None
+            if night_status == "unavailable":
+                solar_source = "unavailable"
     else:
+        solar_source = "injected"
+        first_day = astronomy_provider(
+            latitude, longitude, night_date, local_timezone.key
+        )
+        second_day = astronomy_provider(
+            latitude, longitude, next_date, local_timezone.key
+        )
         sunset = _find_event(first_day.get("sunset", []), night_date, local_timezone)
         sunrise = _find_event(second_day.get("sunrise", []), next_date, local_timezone)
 
@@ -234,7 +276,7 @@ def build_observation(
     )
 
     hourly = []
-    for instant in expected_times:
+    for instant in expected_times if weather_available else ():
         cloud = forecast_by_time.get(instant)
         timestamp = instant.astimezone(local_timezone)
         hourly.append(
@@ -246,18 +288,22 @@ def build_observation(
             }
         )
     recommendation_hours = [
-        {"time": item["_time"], "clear_sky": item["clear_sky"]}
-        for item in hourly
+        {"time": item["_time"], "clear_sky": item["clear_sky"]} for item in hourly
     ]
     if forecast.enriched:
         intervals = quality_intervals(
-            forecast, sunset.astimezone(UTC) if sunset else None,
-            sunrise.astimezone(UTC) if sunrise else None, latitude, longitude,
+            forecast,
+            sunset.astimezone(UTC) if sunset else None,
+            sunrise.astimezone(UTC) if sunrise else None,
+            latitude,
+            longitude,
         )
         quality_by_time = {entry["time"]: entry["quality"] for entry in intervals}
         for item in hourly:
             quality = quality_by_time.get(item["_time"])
-            item["astronomical_quality"] = round(quality, 1) if quality is not None else None
+            item["astronomical_quality"] = (
+                round(quality, 1) if quality is not None else None
+            )
         recommendation = best_quality_window(
             intervals, clear_sky_threshold, minimum_hours, local_timezone
         )
@@ -267,74 +313,102 @@ def build_observation(
             recommendation_hours, clear_sky_threshold, minimum_hours, night_end=sunrise
         )
 
-    moon_events = {
-        "moonrise": [],
-        "moonset": [],
-    }
-    for day_data in (first_day, second_day):
-        for name, night_events in moon_events.items():
-            for value in day_data.get(name, []):
-                try:
-                    event_time = parse_local_event(value, local_timezone)
-                except ValueError:
-                    continue
-                if (
-                    sunset is not None
-                    and sunrise is not None
-                    and sunset.astimezone(UTC)
-                    <= event_time.astimezone(UTC)
-                    < sunrise.astimezone(UTC)
-                ):
-                    night_events.append(event_time.isoformat())
-    phase = first_day.get("moon_phase")
-    phase_name = _phase_description(phase)
+    if astronomy_provider is None:
+        moon = lunar_observation(
+            latitude,
+            longitude,
+            night_date,
+            local_timezone,
+            sunset,
+            sunrise,
+            night_status == "polar_day",
+            fetch_moon_day,
+        )
+    else:
+        moon_events = {
+            "moonrise": [],
+            "moonset": [],
+        }
+        for day_data in (first_day, second_day):
+            for name, night_events in moon_events.items():
+                for value in day_data.get(name, []):
+                    try:
+                        event_time = parse_local_event(value, local_timezone)
+                    except ValueError:
+                        continue
+                    if (
+                        sunset is not None
+                        and sunrise is not None
+                        and sunset.astimezone(UTC)
+                        <= event_time.astimezone(UTC)
+                        < sunrise.astimezone(UTC)
+                    ):
+                        night_events.append(event_time.isoformat())
+        phase = first_day.get("moon_phase")
+        moon = {"phase_value": phase, **moon_events}
+    phase_name = _phase_description(moon["phase_value"])
     coverage_complete = bool(hourly) and all(
         item["cloud_cover"] is not None for item in hourly
     )
     response_hours = [
-        {key: value for key, value in item.items() if key != "_time"}
-        for item in hourly
+        {key: value for key, value in item.items() if key != "_time"} for item in hourly
     ]
     return {
         "location": {"latitude": latitude, "longitude": longitude},
         "date": night_date.isoformat(),
-        "timezone": forecast.timezone,
+        "timezone": local_timezone.key,
+        "timezone_source": timezone_source,
         "night": {
             "status": night_status,
+            "source": solar_source,
             "sunset": sunset.isoformat() if night_status == "normal" else None,
             "sunrise": sunrise.isoformat() if night_status == "normal" else None,
             "analysis_start": sunset.isoformat() if sunset is not None else None,
             "analysis_end": sunrise.isoformat() if sunrise is not None else None,
         },
         "moon": {
-            "phase_value": phase,
+            **moon,
             "phase_unit": "degrees",
             "phase": phase_name,
             "icon": MOON_ICONS.get(phase_name),
-            **moon_events,
         },
         "forecast": {
-            "status": "complete" if coverage_complete else "partial",
-            "available_hours": sum(
-                item["cloud_cover"] is not None for item in hourly
-            ),
+            "status": ("complete" if coverage_complete else "partial")
+            if weather_available
+            else "unavailable",
+            "error": weather_error,
+            "available_hours": sum(item["cloud_cover"] is not None for item in hourly),
             "expected_hours": len(hourly),
             "hours": response_hours,
-            "quality_available_intervals": sum(entry["quality"] is not None for entry in intervals),
+            "quality_available_intervals": sum(
+                entry["quality"] is not None for entry in intervals
+            ),
             "quality_expected_intervals": len(intervals),
             "quality_coverage_complete": (
                 quality_coverage_complete(
                     intervals, sunset.astimezone(UTC), sunrise.astimezone(UTC)
-                ) if forecast.enriched and sunset and sunrise else None
+                )
+                if forecast.enriched and sunset and sunrise
+                else None
             ),
             "stale": forecast.stale,
-            "fetched_at": (datetime.fromtimestamp(forecast.fetched_at, UTC).isoformat()
-                           if forecast.fetched_at is not None else None),
-            "age_seconds": (max(0, int(wall_time() - forecast.fetched_at))
-                            if forecast.fetched_at is not None else None),
-            "weather_grid": {"latitude": forecast.latitude, "longitude": forecast.longitude,
-                             "elevation_m": forecast.elevation, "model": forecast.model,
-                             "units": dict(forecast.hourly_units)},
+            "fetched_at": (
+                datetime.fromtimestamp(forecast.fetched_at, UTC).isoformat()
+                if forecast.fetched_at is not None
+                else None
+            ),
+            "age_seconds": (
+                max(0, int(wall_time() - forecast.fetched_at))
+                if forecast.fetched_at is not None
+                else None
+            ),
+            "weather_grid": {
+                "latitude": forecast.latitude,
+                "longitude": forecast.longitude,
+                "elevation_m": forecast.elevation,
+                "model": forecast.model,
+                "units": dict(forecast.hourly_units),
+            },
         },
         "recommendation": recommendation,
         "aggregation": [

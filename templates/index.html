@@ -6,7 +6,7 @@
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta name="description" content="Choisissez un lieu et une nuit partout dans le monde pour préparer une observation des étoiles.">
     <title>AstroLover — observer les étoiles</title>
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet-1.9.4/leaflet.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
   </head>
   <body>
@@ -102,12 +102,12 @@
           </section>
           <section id="event-summary" class="event-summary" aria-labelledby="event-summary-date" aria-live="polite"></section>
           <section class="map-area" aria-label="Carte du monde">
-            <div id="map"></div>
+            <div id="map" data-tile-url="{{ map_tile_url }}"></div>
           </section>
         </section>
       </div>
     </main>
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="{{ url_for('static', filename='vendor/leaflet-1.9.4/leaflet.js') }}"></script>
     <script src="{{ url_for('static', filename='app.js') }}"></script>
   </body>
 </html>

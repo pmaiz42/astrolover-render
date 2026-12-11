@@ -1,14 +1,22 @@
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
 from app import app
+from astrolover.nominatim_cache import GeocodeCache
 from astrolover.providers import nominatim
 
 
 class NominatimProviderTests(TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        cache = patch.object(nominatim, "geocode_cache", return_value=GeocodeCache(directory.name))
+        cache.start()
+        self.addCleanup(cache.stop)
+
     def test_reverse_geocoding_returns_a_locality_and_caches_the_result(self):
         key = (46.2044, 6.1432)
-        nominatim._cache.pop(key, None)
         with patch("astrolover.providers.nominatim.requests.get") as mock_get:
             mock_get.return_value.status_code = 200
             mock_get.return_value.json.return_value = {
@@ -74,9 +82,9 @@ class NominatimProviderTests(TestCase):
 
     def test_missing_reverse_geocoding_result_is_a_valid_empty_location(self):
         key = (-90.0, -180.0)
-        nominatim._cache.pop(key, None)
         with patch("astrolover.providers.nominatim.requests.get") as mock_get:
             mock_get.return_value.status_code = 404
+            mock_get.return_value.json.return_value = {"error": "Unable to geocode"}
 
             result = nominatim.reverse_geocode(*key)
 

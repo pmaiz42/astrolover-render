@@ -1,6 +1,6 @@
 """Topocentric ephemerides calculated locally with Astronomy Engine."""
 
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
 
 import astronomy
@@ -45,3 +45,119 @@ def sky_geometry(
         )
         altitudes.append(horizon.altitude)
     return altitudes[0], altitudes[1], fraction
+
+
+UTC = timezone.utc
+
+
+def civil_window(day, zone):
+    start = datetime.combine(day, time.min, tzinfo=zone).astimezone(UTC)
+    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone).astimezone(
+        UTC
+    )
+    return start, end
+
+
+def _engine_time(instant):
+    instant = instant.astimezone(UTC)
+    return astronomy.Time.Make(
+        instant.year,
+        instant.month,
+        instant.day,
+        instant.hour,
+        instant.minute,
+        instant.second + instant.microsecond / 1_000_000,
+    )
+
+
+@lru_cache(maxsize=512)
+def _crossings(body, direction, latitude, longitude, start, end):
+    observer = astronomy.Observer(latitude, longitude, 0)
+    hits = []
+    cursor = start
+    while cursor < end:
+        event = astronomy.SearchRiseSet(
+            body,
+            observer,
+            direction,
+            _engine_time(cursor),
+            (end - cursor).total_seconds() / 86400,
+        )
+        if event is None:
+            break
+        instant = event.Utc().replace(tzinfo=UTC)
+        if not cursor <= instant < end:
+            break
+        hits.append(instant)
+        cursor = instant + timedelta(seconds=1)
+    return tuple(hits)
+
+
+def local_moon_events(latitude, longitude, start, end):
+    return {
+        name: _crossings(
+            astronomy.Body.Moon, direction, latitude, longitude, start, end
+        )
+        for name, direction in (
+            ("moonrise", astronomy.Direction.Rise),
+            ("moonset", astronomy.Direction.Set),
+        )
+    }
+
+
+@lru_cache(maxsize=256)
+def local_moon_phase(instant):
+    t = _engine_time(instant)
+    return astronomy.MoonPhase(t), astronomy.Illumination(
+        astronomy.Body.Moon, t
+    ).phase_fraction
+
+
+def local_solar_night(latitude, longitude, day: date, zone):
+    start, end = civil_window(day, zone)
+    if end <= start:
+        return "unavailable", None, None
+    observer = astronomy.Observer(latitude, longitude, 0)
+    transit = astronomy.SearchHourAngle(
+        astronomy.Body.Sun, observer, 0, _engine_time(start)
+    )
+    noon = transit.time.Utc().replace(tzinfo=UTC)
+    # Anchor the night to the upper transit of the civil day. Near the poles the set
+    # can follow local midnight. Search through the next lower transit for that set.
+    sets = (
+        _crossings(
+            astronomy.Body.Sun,
+            astronomy.Direction.Set,
+            latitude,
+            longitude,
+            noon,
+            noon + timedelta(hours=13),
+        )
+        if noon < end
+        else ()
+    )
+    if sets:
+        sunset = sets[0]
+        rises = _crossings(
+            astronomy.Body.Sun,
+            astronomy.Direction.Rise,
+            latitude,
+            longitude,
+            sunset,
+            sunset + timedelta(hours=24),
+        )
+        if rises:
+            return "normal", sunset.astimezone(zone), rises[0].astimezone(zone)
+        return "unavailable", None, None
+    rises_today = _crossings(
+        astronomy.Body.Sun, astronomy.Direction.Rise, latitude, longitude, start, end
+    )
+    sets_today = _crossings(
+        astronomy.Body.Sun, astronomy.Direction.Set, latitude, longitude, start, end
+    )
+    if rises_today or sets_today or noon >= end:
+        return "unavailable", None, None
+    altitude = sky_geometry(start + (end - start) / 2, latitude, longitude, 0)[0]
+    if altitude > -0.8333:
+        return "polar_day", None, None
+    return "polar_night", start.astimezone(zone), end.astimezone(zone)

@@ -1,15 +1,22 @@
 (() => {
-  const defaultPoint = { lat: 46.2044, lon: 6.1432 };
-  const map = L.map("map", { zoomControl: false, worldCopyJump: true })
-    .setView([defaultPoint.lat, defaultPoint.lon], 8);
-  L.control.zoom({ position: "topright" }).addTo(map);
-  L.control.scale({ position: "bottomleft", metric: true, imperial: false }).addTo(map);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    referrerPolicy: "strict-origin-when-cross-origin",
-    attribution:
-      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
-  }).addTo(map);
+  const defaultPoint = { lat: 46.2044, lon: 6.1432, localName: "Genève" };
+  const mapContainer = document.querySelector("#map");
+  const map = typeof L === "undefined" ? null : L.map("map", {
+    zoomControl: false,
+    worldCopyJump: true,
+    trackResize: false,
+  }).setView([defaultPoint.lat, defaultPoint.lon], 8);
+  if (map) {
+    L.control.zoom({ position: "topright" }).addTo(map);
+    L.control.scale({ position: "bottomleft", metric: true, imperial: false }).addTo(map);
+    const tileUrl = mapContainer.dataset?.tileUrl || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+    L.tileLayer(tileUrl, {
+      maxZoom: 19,
+      referrerPolicy: "strict-origin-when-cross-origin",
+      attribution:
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+    }).addTo(map);
+  }
 
   let timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
@@ -25,22 +32,23 @@
   }
 
   let point = defaultPoint;
-  const marker = L.marker([point.lat, point.lon]).addTo(map);
+  const marker = map ? L.marker([point.lat, point.lon]).addTo(map) : null;
   const searchRadius = document.querySelector("#search-radius");
   const searchRadiusValue = document.querySelector("#search-radius-value");
   const searchButton = document.querySelector("#search-button");
   const searchStatus = document.querySelector("#search-status");
   const returnLocationButton = document.querySelector("#return-location");
-  const radiusCircle = L.circle([point.lat, point.lon], {
+  const radiusCircle = map ? L.circle([point.lat, point.lon], {
     radius: Number(searchRadius.value) * 1000,
     color: "#31556a",
     weight: 1,
     fillColor: "#4b8db0",
     fillOpacity: 0.16,
     interactive: false,
-  }).addTo(map);
+  }).addTo(map) : null;
   let activeRequest = 0;
-  let activeLocationRequest = 0;
+  let weatherUnavailable = false;
+  let activeLocationLookup = null;
   let searchState = "idle";
   let searchRequestId = 0;
   let activeSearchController = null;
@@ -49,6 +57,9 @@
   let pageLeaving = false;
   let previousSearchOrigin = null;
   const weekCache = new Map();
+  const weekPending = new Map();
+  let weekPresentation = null;
+  let weekExpiryTimer;
   let calendarGeneration = 0;
   const eventsByDate = new Map();
   const loadedEventDates = new Set();
@@ -128,18 +139,40 @@
     searchStatus.className = "search-status";
   }
 
-  function setPoint(latitude, longitude, { preserveSearch = false } = {}) {
-    if (!preserveSearch) resetSearchState();
-    const normalizedLongitude = ((longitude + 180) % 360 + 360) % 360 - 180;
-    point = { lat: latitude, lon: normalizedLongitude };
-    marker.setLatLng([point.lat, point.lon]);
-    radiusCircle.setLatLng([point.lat, point.lon]);
-    document.querySelector("#coordinates").textContent =
-      `${point.lat.toFixed(4)}, ${point.lon.toFixed(4)}`;
-    return Promise.all([loadPlaceName(point.lat, point.lon), loadObservation()]);
+  let displayedPoint = [point.lat, point.lon];
+
+  function displayLongitude(longitude) {
+    const center = map.getCenter().lng;
+    return longitude + 360 * Math.round((center - longitude) / 360);
   }
 
-  map.on("click", (event) => setPoint(event.latlng.lat, event.latlng.lng));
+  function syncMapPoint() {
+    if (!map) return;
+    const longitude = displayLongitude(point.lon);
+    if (point.lat === displayedPoint[0] && longitude === displayedPoint[1]) return;
+    displayedPoint = [point.lat, longitude];
+    marker.setLatLng(displayedPoint);
+    radiusCircle.setLatLng(displayedPoint);
+  }
+
+  function recenterMap(latitude, longitude, minimumZoom, options) {
+    if (!map) return;
+    map.setView([latitude, displayLongitude(longitude)], Math.max(map.getZoom(), minimumZoom), options);
+  }
+
+  function setPoint(latitude, longitude, { preserveSearch = false, privateLocation = false, localName = null } = {}) {
+    if (!preserveSearch) resetSearchState();
+    const normalizedLongitude = ((longitude + 180) % 360 + 360) % 360 - 180;
+    point = { lat: latitude, lon: normalizedLongitude, privateLocation, localName };
+    syncMapPoint();
+    document.querySelector("#coordinates").textContent =
+      `${point.lat.toFixed(4)}, ${point.lon.toFixed(4)}`;
+    updatePlaceName();
+    return loadObservation();
+  }
+
+  map?.on("click", (event) => setPoint(event.latlng.lat, event.latlng.lng));
+  map?.on("move", syncMapPoint);
   function updateRadiusTrack() {
     const { value, min, max } = searchRadius;
     searchRadius.style.setProperty("--radius-progress", `${100 * (value - min) / (max - min)}%`);
@@ -150,7 +183,7 @@
     updateRadiusTrack();
     cancelActiveSearch("Recherche annulée car le rayon a changé.");
     searchRadiusValue.value = `${searchRadius.value} km`;
-    radiusCircle.setRadius(Number(searchRadius.value) * 1000);
+    radiusCircle?.setRadius(Number(searchRadius.value) * 1000);
   });
   searchButton.addEventListener("click", searchBestLocation);
   returnLocationButton.addEventListener("click", () => {
@@ -158,8 +191,8 @@
     const origin = previousSearchOrigin;
     resetSearchState();
     hasUserSelectedDate = true;
-    setPoint(origin.lat, origin.lon);
-    map.setView([origin.lat, origin.lon], Math.max(map.getZoom(), 10));
+    setPoint(origin.lat, origin.lon, origin);
+    recenterMap(origin.lat, origin.lon, 10);
   });
   document.querySelector("#week-previous").addEventListener("click", () => changeWeek(-7));
   document.querySelector("#week-next").addEventListener("click", () => changeWeek(7));
@@ -171,8 +204,8 @@
     }
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
-        map.setView([coords.latitude, coords.longitude], 10);
-        setPoint(coords.latitude, coords.longitude);
+        setPoint(coords.latitude, coords.longitude, { privateLocation: true });
+        if (map) map.setView([point.lat, displayLongitude(point.lon)], 10);
       },
       () => showError("Position refusée ou indisponible. Cliquez sur la carte pour choisir un lieu."),
       { enableHighAccuracy: false, timeout: 10000 },
@@ -184,29 +217,44 @@
     document.querySelector("#coverage").className = "status error";
   }
 
-  async function loadPlaceName(latitude, longitude) {
-    const requestId = ++activeLocationRequest;
+  function stopPlaceLookup() {
+    if (!activeLocationLookup) return;
+    const { controller, scheduled, deadline } = activeLocationLookup;
+    activeLocationLookup = null;
+    clearTimeout(scheduled);
+    clearTimeout(deadline);
+    controller.abort();
+  }
+
+  function updatePlaceName() {
+    stopPlaceLookup();
     const placeName = document.querySelector("#place-name");
-    placeName.textContent = "Recherche du lieu…";
-    const params = new URLSearchParams({
-      lat: latitude.toFixed(4),
-      lon: longitude.toFixed(4),
-    });
-    try {
-      const response = await fetch(`/api/v1/location?${params}`);
-      const data = await response.json();
-      if (requestId !== activeLocationRequest) return;
-      if (!response.ok) throw new Error(data.detail || data.error || "Erreur de recherche.");
-      const labels = [data.name, data.locality, data.country].filter(
-        (label, index, labels) => label && labels.indexOf(label) === index,
-      );
-      placeName.textContent = labels.length ? labels.join(" - ") : "Lieu non identifié";
-    } catch {
-      if (requestId === activeLocationRequest) {
-        placeName.textContent = "Nom du lieu indisponible";
+    const { lat, lon, localName, privateLocation } = point;
+    placeName.textContent = localName || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+    if (privateLocation || localName) return;
+
+    const lookup = { controller: new AbortController() };
+    activeLocationLookup = lookup;
+    lookup.deadline = setTimeout(stopPlaceLookup, 3000);
+    lookup.scheduled = setTimeout(async () => {
+      const params = new URLSearchParams({ lat: lat.toFixed(4), lon: lon.toFixed(4) });
+      try {
+        const response = await fetch(`/api/v1/location?${params}`, {
+          signal: lookup.controller.signal,
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (activeLocationLookup !== lookup) return;
+        const labels = [data.name, data.locality, data.country].filter(
+          (label, index, labels) => label && labels.indexOf(label) === index,
+        );
+        if (labels.length) placeName.textContent = labels.join(" - ");
+      } catch {
+        // The coordinates already identify the point even if the lookup fails.
+      } finally {
+        if (activeLocationLookup === lookup) stopPlaceLookup();
       }
-      return false;
-    }
+    }, 300);
   }
 
   function formatTime(value) {
@@ -273,12 +321,16 @@
         month: "long",
       }).format(parseDate(selectedDate))}`
       : "";
-    if (loadedEventDates.has(selectedDate)) {
+    if (loadedEventDates.has(selectedDate) || eventsByDate.has(selectedDate)) {
       const events = eventsByDate.get(selectedDate) || [];
       if (!events.length) {
         const message = document.createElement("p");
         message.className = "event-summary-empty";
-        message.textContent = "Aucun événement astronomique particulier";
+        const key = `${timezone}:${startOfWeek(selectedDate)}`;
+        const status = (weekPresentation?.key === key ? weekPresentation : weekCache.get(key))?.status;
+        message.textContent = status === "partial" ? "Couverture astronomique partielle"
+          : status === "expired" ? "Données astronomiques expirées"
+          : "Aucun événement astronomique particulier";
         summary.append(message);
         return;
       }
@@ -384,11 +436,38 @@
       calendarDays.append(button);
     }
     const status = document.querySelector("#calendar-status");
+    const key = `${timezone}:${visibleWeekStart}`;
+    const state = (weekPresentation?.key === key ? weekPresentation : weekCache.get(key))?.status;
     status.textContent = weekErrors.has(visibleWeekStart)
       ? "Événements indisponibles — réessayez en changeant de semaine."
-      : "";
+      : state === "partial" ? "Couverture astronomique partielle."
+      : state === "expired" ? "Données astronomiques expirées." : "";
     status.className = `calendar-status${weekErrors.has(visibleWeekStart) ? " error" : ""}`;
     renderEventSummary();
+  }
+
+  function applyCalendarWeek(weekStart, snapshot) {
+    clearTimeout(weekExpiryTimer);
+    const key = `${timezone}:${weekStart}`;
+    weekPresentation = { ...snapshot, key };
+    const remaining = snapshot.expires - Date.now();
+    if (snapshot.status === "complete" && remaining > 0 && remaining <= 2147483647) {
+      weekExpiryTimer = setTimeout(() => {
+        if (weekPresentation?.key !== key || visibleWeekStart !== weekStart) return;
+        weekPresentation.status = "expired";
+        renderCalendar();
+      }, remaining);
+    }
+    for (let day = 0; day < 7; day += 1) {
+      const date = addDays(weekStart, day);
+      eventsByDate.set(date, []);
+      loadedEventDates.add(date);
+    }
+    for (const event of snapshot.events) {
+      eventsByDate.get(event.date)?.push(event);
+    }
+    weekErrors.delete(weekStart);
+    renderCalendar();
   }
 
   async function loadWeekEvents() {
@@ -397,50 +476,57 @@
     const generation = calendarGeneration;
     const cacheKey = `${requestTimezone}:${weekStart}`;
     const cached = weekCache.get(cacheKey);
-    if (cached) {
-      for (let day = 0; day < 7; day += 1) loadedEventDates.add(addDays(weekStart, day));
-      renderCalendar();
+    if (cached && cached.expires > Date.now()) {
+      applyCalendarWeek(weekStart, cached);
       return;
     }
-
-    renderEventSummary();
-    const params = new URLSearchParams({
-      from: weekStart,
-      to: addDays(weekStart, 6),
-      timezone,
-    });
+    if (cached || weekPresentation?.key === cacheKey) {
+      weekCache.delete(cacheKey);
+      weekPresentation = null;
+      for (let day = 0; day < 7; day += 1) {
+        loadedEventDates.delete(addDays(weekStart, day));
+        eventsByDate.delete(addDays(weekStart, day));
+      }
+    }
+    if (weekPending.get(cacheKey) === generation) return;
+    weekPending.set(cacheKey, generation);
+    renderCalendar();
+    const params = new URLSearchParams({ from: weekStart, to: addDays(weekStart, 6), timezone: requestTimezone });
     try {
       const response = await fetch(`/api/v1/events?${params}`);
+      if (!response.ok) throw new Error("Événements indisponibles");
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || data.error || "Erreur de chargement.");
-      if (generation !== calendarGeneration || weekCache.has(cacheKey)) return;
-      const events = Array.isArray(data.events) ? data.events : [];
-      weekCache.set(cacheKey, events);
-      events.forEach((event) => {
-        if (!eventsByDate.has(event.date)) eventsByDate.set(event.date, []);
-        eventsByDate.get(event.date).push(event);
-      });
-      for (let day = 0; day < 7; day += 1) loadedEventDates.add(addDays(weekStart, day));
-      weekErrors.delete(weekStart);
-      if (weekStart === visibleWeekStart) renderCalendar();
+      if (generation !== calendarGeneration) return;
+      const snapshot = {
+        events: Array.isArray(data.events) ? data.events : [],
+        status: data.calendar?.status || "complete",
+        expires: data.calendar ? data.calendar.expires_at * 1000 : Date.now() + 60000,
+      };
+      if (snapshot.status === "expired") snapshot.expires = Date.now() + 30000;
+      if (data.calendar?.reusable !== false) weekCache.set(cacheKey, snapshot);
+      if (weekCache.size > 24) weekCache.delete(weekCache.keys().next().value);
+      if (weekStart === visibleWeekStart) applyCalendarWeek(weekStart, snapshot);
     } catch (error) {
-      if (generation !== calendarGeneration || weekCache.has(cacheKey)) return;
+      if (generation !== calendarGeneration) return;
       weekErrors.set(weekStart, error);
       if (weekStart === visibleWeekStart) renderCalendar();
+    } finally {
+      if (weekPending.get(cacheKey) === generation) weekPending.delete(cacheKey);
     }
   }
 
-  function updateTimezone(nextTimezone) {
+  function updateTimezone(nextTimezone, { adjustDate = true } = {}) {
     if (typeof nextTimezone !== "string" || nextTimezone === timezone) return false;
     timezone = nextTimezone;
     calendarGeneration += 1;
-    weekCache.clear();
+    weekPresentation = null;
+    clearTimeout(weekExpiryTimer);
     eventsByDate.clear();
     loadedEventDates.clear();
     weekErrors.clear();
 
     let dateChanged = false;
-    if (!hasUserSelectedDate) {
+    if (!hasUserSelectedDate && adjustDate) {
       const locationDate = localDateString(new Date(), timezone);
       dateChanged = locationDate !== selectedDate;
       if (dateChanged) cancelActiveSearch("Recherche annulée car la date a changé.");
@@ -479,14 +565,25 @@
   function renderObservation(data) {
     document.querySelector("#sunset").textContent = formatTime(data.night.sunset);
     document.querySelector("#sunrise").textContent = formatTime(data.night.sunrise);
-    document.querySelector("#moon-phase").textContent = data.moon.phase || "Phase indisponible";
+    for (const id of ["sunset", "sunrise"]) {
+      document.querySelector(`#${id}`).title = data.night.source === "local" ? "Calcul local" : "";
+    }
+    document.querySelector("#moon-phase").textContent = data.moon.phase
+      ? `${data.moon.phase}${data.moon.phase_source === "local" ? " (calcul local)" : ""}`
+      : "Phase indisponible";
     document.querySelector(".moon-icon").textContent = data.moon.icon || "";
     const moonrise = data.moon.moonrise.map(formatTime).join(", ") || "—";
     const moonset = data.moon.moonset.map(formatTime).join(", ") || "—";
-    document.querySelector("#moon-events").textContent = `Lever : ${moonrise} · Coucher : ${moonset}`;
+    document.querySelector("#moon-events").textContent = data.moon.status === "unavailable"
+      ? "Horaires lunaires indisponibles" : `Lever : ${moonrise} · Coucher : ${moonset}`;
+    document.querySelector("#moon-events").title = data.moon.source === "local" || data.moon.source === "mixed"
+      ? "Horaires calculés localement en tout ou partie" : "";
+    weatherUnavailable = data.forecast.status === "unavailable";
     renderChart(data.forecast);
     let coverageMessage;
-    if (data.night.status === "polar_day") {
+    if (weatherUnavailable) {
+      coverageMessage = "Prévisions météo indisponibles.";
+    } else if (data.night.status === "polar_day") {
       coverageMessage = "Jour polaire : aucune nuit astronomique à analyser à cette date.";
     } else if (data.night.status === "polar_night") {
       coverageMessage = `Nuit polaire — ${data.forecast.available_hours}/${data.forecast.expected_hours} heures de prévisions disponibles.`;
@@ -500,6 +597,9 @@
     if (data.forecast.quality_coverage_complete === false || data.forecast.quality_available_intervals < data.forecast.quality_expected_intervals) {
       coverageMessage += " Qualité astronomique partiellement disponible.";
     }
+    if (data.night.source === "local") coverageMessage += " Horaires solaires calculés localement.";
+    if (data.timezone_source === "utc_fallback") coverageMessage += " Horaires en UTC.";
+    if (data.timezone_source === "offline_approximate") coverageMessage += " Fuseau estimé.";
     const freshness = data.forecast.stale
       ? `Prévision expirée en cache, récupérée il y a ${Math.floor(data.forecast.age_seconds / 60)} min.`
       : "";
@@ -511,9 +611,11 @@
     const recommendation = data.recommendation;
     document.querySelector("#recommendation-time").textContent = recommendation
       ? `${formatTime(recommendation.start)} – ${formatTime(recommendation.end)}`
-      : "Aucun créneau ne répond aux critères";
+      : weatherUnavailable ? "Prévisions indisponibles" : "Aucun créneau ne répond aux critères";
     document.querySelector("#recommendation-explanation").textContent =
-      freshness || recommendation?.explanation || "Essayez une autre nuit ou un autre lieu.";
+      freshness || recommendation?.explanation || (weatherUnavailable
+        ? data.forecast.error?.code === "quota" ? "Limite météo temporairement atteinte." : "Les horaires restent disponibles selon les sources."
+        : "Essayez une autre nuit ou un autre lieu.");
     const apiUrl = new URL("/api/v1/observation", window.location.origin);
     apiUrl.searchParams.set("lat", point.lat.toFixed(4));
     apiUrl.searchParams.set("lon", point.lon.toFixed(4));
@@ -525,8 +627,11 @@
 
   async function loadObservation() {
     const requestId = ++activeRequest;
+    weatherUnavailable = false;
     for (const id of ["sunset", "sunrise", "moon-phase", "moon-events"]) {
-      document.getElementById(id).textContent = "—";
+      const field = document.getElementById(id);
+      field.textContent = "—";
+      field.title = "";
     }
     document.querySelector(".moon-icon").textContent = "";
     document.querySelector("#chart").replaceChildren();
@@ -545,13 +650,13 @@
       const data = await response.json();
       if (requestId !== activeRequest) return;
       if (!response.ok) throw new Error(data.detail || data.error || "Erreur de chargement.");
-      const calendar = updateTimezone(data.timezone);
+      const calendar = updateTimezone(data.timezone, {
+        adjustDate: data.timezone_source !== "utc_fallback",
+      });
       if (calendar?.dateChanged) {
-        await Promise.all([calendar.events, loadObservation()]);
-        return;
+        return loadObservation();
       }
       renderObservation(data);
-      await calendar?.events;
     } catch (error) {
       if (requestId === activeRequest) {
         document.querySelector("#recommendation-time").textContent = "Prévisions indisponibles";
@@ -563,6 +668,11 @@
 
   async function searchBestLocation() {
     if (searchState === "searching" || searchState === "applying") return;
+    if (weatherUnavailable) {
+      searchStatus.textContent = "Recherche indisponible sans prévisions météo.";
+      searchStatus.className = "search-status error";
+      return;
+    }
     const origin = { ...point };
     const requestedDate = selectedDate;
     const radiusKm = Number(searchRadius.value);
@@ -616,16 +726,12 @@
         const updates = setPoint(
           latitude,
           longitude,
-          { preserveSearch: true },
+          { preserveSearch: true, privateLocation: origin.privateLocation },
         );
-        map.setView(
-          [point.lat, point.lon],
-          Math.max(map.getZoom(), 10),
-          { animate: false },
-        );
-        const [place, observation] = await updates;
+        recenterMap(point.lat, point.lon, 10, { animate: false });
+        const observation = await updates;
         if (requestId !== searchRequestId) return;
-        if (place === false || observation === false) {
+        if (observation === false) {
           throw new Error("Lieu sélectionné, mais certaines données sont indisponibles.");
         }
         finalState = "success";
@@ -662,18 +768,65 @@
   });
   window.addEventListener("pagehide", () => {
     pageLeaving = true;
+    stopPlaceLookup();
+    stopMapResize();
     cancellationActivity += 1;
     cancelActiveSearch();
   });
-  window.addEventListener("pageshow", () => { pageLeaving = false; });
-  window.addEventListener("resize", () => map.invalidateSize({ pan: false }));
-  if ("ResizeObserver" in window) {
-    new ResizeObserver(() => map.invalidateSize({ pan: false }))
-      .observe(document.querySelector("#map").parentElement);
+  window.addEventListener("pageshow", () => {
+    pageLeaving = false;
+    startMapResize();
+  });
+
+  let mapSize = map ? [mapContainer.clientWidth, mapContainer.clientHeight] : null;
+  let resizeObserver;
+  let resizeFrame;
+  let resizeActive = false;
+
+  function scheduleMapResize() {
+    if (resizeFrame !== undefined) return;
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = undefined;
+      const size = [mapContainer.clientWidth, mapContainer.clientHeight];
+      if (size[0] === mapSize[0] && size[1] === mapSize[1]) return;
+      mapSize = size;
+      map.invalidateSize({ pan: false });
+    });
   }
+
+  function startMapResize() {
+    if (!map || resizeActive) return;
+    resizeActive = true;
+    if ("ResizeObserver" in window) {
+      resizeObserver = new ResizeObserver(scheduleMapResize);
+      resizeObserver.observe(mapContainer);
+    } else {
+      window.addEventListener("resize", scheduleMapResize);
+    }
+    if (mapContainer.clientWidth !== mapSize[0] || mapContainer.clientHeight !== mapSize[1]) {
+      scheduleMapResize();
+    }
+  }
+
+  function stopMapResize() {
+    if (!resizeActive) return;
+    resizeActive = false;
+    if (resizeObserver) {
+      resizeObserver.disconnect();
+      resizeObserver = undefined;
+    } else {
+      window.removeEventListener("resize", scheduleMapResize);
+    }
+    if (resizeFrame !== undefined) {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = undefined;
+    }
+  }
+
+  startMapResize();
 
   renderCalendar();
   loadWeekEvents();
-  loadPlaceName(point.lat, point.lon);
+  updatePlaceName();
   loadObservation();
 })();

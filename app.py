@@ -15,11 +15,13 @@ from astrolover.best_location import (
     search_best_location,
 )
 from astrolover.events import KNOWN_NAMES, KNOWN_PLANETS, format_api_response
+from astrolover.nominatim_cache import GeocodeUnavailable
 from astrolover.providers.nominatim import reverse_geocode
 from astrolover.providers.open_meteo import stores
 from astrolover.providers.spacecatalog import fetch_events
 from astrolover.quota_manager import QuotaUnavailable
 from astrolover.service import build_observation
+from astrolover.spacecatalog_cache import CalendarUnavailable
 from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
@@ -31,10 +33,23 @@ app.config["MIN_RECOMMENDATION_HOURS"] = int(
 
 @app.get("/")
 def index():
+    tile_url = os.getenv("MAP_TILE_URL", "").strip()
+    if not tile_url.startswith("https://") or not all(key in tile_url for key in ("{z}", "{x}", "{y}")):
+        tile_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
     return render_template(
         "index.html", localized_event_names=list(KNOWN_NAMES.values()),
         localized_planet_names=list(KNOWN_PLANETS.values()),
+        map_tile_url=tile_url,
     )
+
+
+@app.after_request
+def cache_versioned_leaflet(response):
+    filename = (request.view_args or {}).get("filename", "")
+    if (request.endpoint == "static" and filename.startswith("vendor/leaflet-1.9.4/")
+            and response.status_code in (200, 206, 304)):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
 
 
 @app.get("/health")
@@ -141,17 +156,10 @@ def location():
 
     try:
         result = reverse_geocode(latitude, longitude)
-    except (requests.RequestException, ValueError) as error:
-        app.logger.warning("Échec du géocodage OpenStreetMap : %s", error)
-        return (
-            jsonify(
-                {
-                    "error": "Le nom du lieu est temporairement indisponible.",
-                    "detail": str(error),
-                }
-            ),
-            502,
-        )
+    except GeocodeUnavailable as error:
+        if error.reason not in ("busy", "suspended", "disabled"):
+            app.logger.warning("Géocodage indisponible (%s)", error.reason)
+        return jsonify({"error": "Le nom du lieu est temporairement indisponible."}), 503
     return jsonify(result)
 
 
@@ -170,7 +178,7 @@ def astronomical_events():
             raise ValueError("Les dates doivent suivre le format YYYY-MM-DD.")
         if start_date > end_date:
             raise ValueError("« from » doit précéder ou égaler « to ».")
-        if end_date - start_date > timedelta(days=730):
+        if start_date.year < 2 or end_date.year > 9998 or end_date - start_date > timedelta(days=730):
             raise ValueError("La période ne peut pas dépasser deux ans.")
     except (KeyError, TypeError, ValueError) as error:
         return jsonify({"error": f"Paramètres invalides : {error}"}), 400
@@ -180,7 +188,7 @@ def astronomical_events():
         result = format_api_response(
             payload, start_date, end_date, timezone_name
         )
-    except (requests.RequestException, ValueError) as error:
+    except (CalendarUnavailable, requests.RequestException, ValueError) as error:
         app.logger.warning("Échec du fournisseur SpaceCatalog : %s", error)
         return (
             jsonify(
@@ -194,6 +202,9 @@ def astronomical_events():
             ),
             502,
         )
+    if result.get("calendar", {}).get("status") == "unavailable":
+        result["error"] = "Les événements astronomiques sont temporairement indisponibles."
+        return jsonify(result), 502
     return jsonify(result)
 
 

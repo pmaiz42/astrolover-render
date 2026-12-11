@@ -33,7 +33,7 @@ function environment(outcomes) {
   const layer = () => ({addTo() {}});
   const sandbox = {
     document, URLSearchParams, AbortController,
-    window: {addEventListener(event, callback) { listeners[event] = callback; }},
+    window: {addEventListener(event, callback) { listeners[event] = callback; }, removeEventListener() {}},
     L: {
       map: () => map, marker: layer, circle: layer, tileLayer: layer,
       control: {zoom: layer, scale: layer},

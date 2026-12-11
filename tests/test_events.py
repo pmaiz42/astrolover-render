@@ -1,4 +1,5 @@
 from datetime import date
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -7,6 +8,7 @@ import requests
 from app import app
 from astrolover.events import format_api_response, localize_event
 from astrolover.providers import spacecatalog
+from astrolover.spacecatalog_cache import CalendarCache
 
 
 class EventLocalizationTests(TestCase):
@@ -198,13 +200,20 @@ class AstronomicalEventsRouteTests(TestCase):
 class SpaceCatalogProviderTests(TestCase):
     def test_results_are_cached_and_returned_as_independent_values(self):
         key = (date(2026, 12, 7), date(2026, 12, 13), "UTC")
-        spacecatalog._cache.pop(key, None)
-        with patch("astrolover.providers.spacecatalog.requests.get") as mock_get:
-            mock_get.return_value.json.return_value = {"events": []}
+        with TemporaryDirectory() as folder, patch.object(
+            spacecatalog, "calendar_cache", return_value=CalendarCache(folder)
+        ), patch("astrolover.providers.spacecatalog.requests.get") as mock_get:
+            mock_get.return_value.status_code = 200
+            mock_get.return_value.headers = {}
+            mock_get.return_value.json.return_value = {
+                "events": [],
+                "meta": {"close_approaches": {"covers_from": "2026-01-01", "covers_through": "2027-12-31"}},
+            }
 
             first = spacecatalog.fetch_events(*key)
             first["events"].append({"id": "caller-mutation"})
             second = spacecatalog.fetch_events(*key)
 
-            self.assertEqual(mock_get.call_count, 1)
-            self.assertEqual(second["events"], [])
+        # A cold monthly request now carries all three families.
+        self.assertEqual(mock_get.call_count, 1)
+        self.assertEqual(second["events"], [])
