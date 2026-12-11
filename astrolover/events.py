@@ -6,8 +6,19 @@ from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-LOCAL_TZ = ZoneInfo("Europe/Zurich")
 SPACE_CATALOG_URL = "https://spacecatalog.org/api/v1/events"
+
+MOON_ICONS = {
+    "Nouvelle Lune": "🌑",
+    "Premier croissant": "🌒",
+    "Premier quartier": "🌓",
+    "Lune gibbeuse croissante": "🌔",
+    "Pleine Lune": "🌕",
+    "Lune gibbeuse décroissante": "🌖",
+    "Dernier quartier": "🌗",
+    "Dernier croissant": "🌘",
+}
+
 
 EVENT_TYPES: dict[str, dict[str, str]] = {
     "moon": {
@@ -75,6 +86,11 @@ EVENT_TYPES: dict[str, dict[str, str]] = {
 }
 
 KNOWN_NAMES = {
+    "waxing crescent": "Premier croissant",
+    "waxing gibbous": "Lune gibbeuse croissante",
+    "waning gibbous": "Lune gibbeuse décroissante",
+    "waning crescent": "Dernier croissant",
+    "third quarter": "Dernier quartier",
     "new moon": "Nouvelle Lune",
     "full moon": "Pleine Lune",
     "first quarter": "Premier quartier de Lune",
@@ -171,7 +187,9 @@ def _localized_name(kind: str, title: str) -> str:
     )
 
 
-def localize_event(event: dict[str, Any]) -> dict[str, Any]:
+def localize_event(
+    event: dict[str, Any], timezone_name: str = "UTC"
+) -> dict[str, Any]:
     kind = event.get("kind")
     title = event.get("title")
     timestamp = event.get("time")
@@ -188,7 +206,7 @@ def localize_event(event: dict[str, Any]) -> dict[str, Any]:
     parsed_time = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
     if parsed_time.tzinfo is None:
         raise ValueError("SpaceCatalog a renvoyé une date sans fuseau horaire.")
-    local_time = parsed_time.astimezone(LOCAL_TZ)
+    local_time = parsed_time.astimezone(ZoneInfo(timezone_name))
     labels = EVENT_TYPES[kind]
     normalized_title = title.casefold()
     name = _localized_name(kind, title)
@@ -199,7 +217,7 @@ def localize_event(event: dict[str, Any]) -> dict[str, Any]:
         "time": local_time.isoformat(),
         "name": name,
         "category": labels["category"],
-        "icon": labels["icon"],
+        "icon": MOON_ICONS.get(name, labels["icon"]) if kind == "moon" else labels["icon"],
         "description": _known_description(kind, normalized_title)
         or labels["description"],
         "url": event.get("url"),
@@ -208,7 +226,10 @@ def localize_event(event: dict[str, Any]) -> dict[str, Any]:
 
 
 def format_api_response(
-    payload: dict[str, Any], start_date: date, end_date: date
+    payload: dict[str, Any],
+    start_date: date,
+    end_date: date,
+    timezone_name: str = "UTC",
 ) -> dict[str, Any]:
     events = payload.get("events")
     if not isinstance(events, list):
@@ -218,7 +239,7 @@ def format_api_response(
     meta = payload.get("meta", {})
     if not isinstance(meta, dict):
         raise ValueError("SpaceCatalog a renvoyé des métadonnées de format invalide.")
-    localized = [localize_event(event) for event in events]
+    localized = [localize_event(event, timezone_name) for event in events]
     localized = [
         event
         for event in localized
@@ -230,7 +251,7 @@ def format_api_response(
     return {
         "from": start_date.isoformat(),
         "to": end_date.isoformat(),
-        "timezone": "Europe/Zurich",
+        "timezone": timezone_name,
         "events": localized,
         "source": {
             "name": "SpaceCatalog.org",

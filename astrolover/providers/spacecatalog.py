@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo
 import requests
 
 API_URL = "https://spacecatalog.org/api/v1/events"
-LOCAL_TZ = ZoneInfo("Europe/Zurich")
 CACHE_TTL_SECONDS = 6 * 60 * 60
 KINDS = (
     "moon",
@@ -24,17 +23,23 @@ KINDS = (
     "season",
     "flyby",
 )
-_cache: dict[tuple[date, date], tuple[float, dict[str, Any]]] = {}
+_cache: dict[tuple[date, date, str], tuple[float, dict[str, Any]]] = {}
 _cache_lock = Lock()
 
 
-def _local_bound(day: date, end_of_day: bool = False) -> str:
+def _local_bound(
+    day: date, timezone_name: str, end_of_day: bool = False
+) -> str:
     local_time = time(23, 59, 59) if end_of_day else time.min
-    return datetime.combine(day, local_time, tzinfo=LOCAL_TZ).isoformat()
+    return datetime.combine(
+        day, local_time, tzinfo=ZoneInfo(timezone_name)
+    ).isoformat()
 
 
-def fetch_events(start_date: date, end_date: date) -> dict[str, Any]:
-    key = (start_date, end_date)
+def fetch_events(
+    start_date: date, end_date: date, timezone_name: str = "UTC"
+) -> dict[str, Any]:
+    key = (start_date, end_date, timezone_name)
     now = monotonic()
     with _cache_lock:
         cached = _cache.get(key)
@@ -42,8 +47,8 @@ def fetch_events(start_date: date, end_date: date) -> dict[str, Any]:
             return deepcopy(cached[1])
 
     params = [
-        ("from", _local_bound(start_date)),
-        ("to", _local_bound(end_date, end_of_day=True)),
+        ("from", _local_bound(start_date, timezone_name)),
+        ("to", _local_bound(end_date, timezone_name, end_of_day=True)),
         *(("kind", kind) for kind in KINDS),
         ("limit", "500"),
     ]

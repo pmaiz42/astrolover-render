@@ -20,7 +20,7 @@ class EventLocalizationTests(TestCase):
             "source": None,
         }
 
-        result = localize_event(event)
+        result = localize_event(event, "Europe/Zurich")
 
         self.assertEqual(result["date"], "2026-12-09")
         self.assertEqual(result["name"], "Nouvelle Lune")
@@ -37,7 +37,7 @@ class EventLocalizationTests(TestCase):
             "source": None,
         }
 
-        result = localize_event(event)
+        result = localize_event(event, "Europe/Zurich")
 
         self.assertEqual(result["date"], "2026-12-09")
         self.assertEqual(result["name"], "Uncatalogued pairing")
@@ -97,7 +97,9 @@ class EventLocalizationTests(TestCase):
             ],
         }
 
-        result = format_api_response(payload, date(2026, 12, 7), date(2026, 12, 7))
+        result = format_api_response(
+            payload, date(2026, 12, 7), date(2026, 12, 7), "Europe/Zurich"
+        )
 
         self.assertEqual(
             [event["id"] for event in result["events"]],
@@ -109,6 +111,28 @@ class EventLocalizationTests(TestCase):
         )
         self.assertEqual(result["source"]["coverage"]["covers_through"], "2028-04-10")
 
+    def test_event_dates_use_the_selected_location_timezone(self):
+        payload = {
+            "events": [
+                {
+                    "id": "local-midnight",
+                    "kind": "moon",
+                    "time": "2026-12-08T04:30:00Z",
+                    "title": "Full moon",
+                }
+            ]
+        }
+
+        result = format_api_response(
+            payload,
+            date(2026, 12, 7),
+            date(2026, 12, 7),
+            "America/Los_Angeles",
+        )
+
+        self.assertEqual(result["timezone"], "America/Los_Angeles")
+        self.assertEqual(result["events"][0]["date"], "2026-12-07")
+
 
 class AstronomicalEventsRouteTests(TestCase):
     def setUp(self):
@@ -118,6 +142,37 @@ class AstronomicalEventsRouteTests(TestCase):
         response = self.client.get("/api/v1/events?from=2026-12-14&to=2026-12-07")
 
         self.assertEqual(response.status_code, 400)
+
+    def test_invalid_timezone_is_rejected(self):
+        response = self.client.get(
+            "/api/v1/events?from=2026-12-07&to=2026-12-13&timezone=Not/AZone"
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    @patch("app.fetch_events")
+    def test_timezone_is_forwarded_to_event_provider(self, fetch_events):
+        fetch_events.return_value = {"events": []}
+
+        response = self.client.get(
+            "/api/v1/events?from=2026-12-07&to=2026-12-13&timezone=Asia%2FTokyo"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        fetch_events.assert_called_once_with(
+            date(2026, 12, 7), date(2026, 12, 13), "Asia/Tokyo"
+        )
+
+    @patch("app.build_observation")
+    def test_observation_accepts_coordinates_outside_switzerland(self, build):
+        build.return_value = {"timezone": "Pacific/Auckland"}
+
+        response = self.client.get(
+            "/api/v1/observation?lat=-41.2865&lon=174.7762&date=2026-12-07"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["timezone"], "Pacific/Auckland")
 
     @patch("app.fetch_events")
     def test_empty_success_is_distinct_from_upstream_failure(self, fetch_events):
@@ -142,7 +197,7 @@ class AstronomicalEventsRouteTests(TestCase):
 
 class SpaceCatalogProviderTests(TestCase):
     def test_results_are_cached_and_returned_as_independent_values(self):
-        key = (date(2026, 12, 7), date(2026, 12, 13))
+        key = (date(2026, 12, 7), date(2026, 12, 13), "UTC")
         spacecatalog._cache.pop(key, None)
         with patch("astrolover.providers.spacecatalog.requests.get") as mock_get:
             mock_get.return_value.json.return_value = {"events": []}
