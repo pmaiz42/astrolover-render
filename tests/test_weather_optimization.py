@@ -1,3 +1,6 @@
+import json
+import os
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from tempfile import TemporaryDirectory
@@ -80,6 +83,152 @@ class WeatherTests(TestCase):
         ).start()
         with best_location._search_cache_lock:
             best_location._search_cache.clear()
+
+    def relay_environment(self, **overrides):
+        settings = {
+            "OPEN_METEO_RELAY_ENABLED": "1",
+            "OPEN_METEO_RELAY_URL": open_meteo.RELAY_URL,
+            "OPEN_METEO_RELAY_SECRET": "synthetic-relay-token-45d12b",
+            **overrides,
+        }
+        return patch.dict(os.environ, settings)
+
+    def relay_response(self, data, status=200, headers=None):
+        result = requests.Response()
+        result.status_code = status
+        result.url = open_meteo.RELAY_URL
+        result.request = requests.Request(
+            "GET", result.url,
+            headers={"Authorization": "Bearer " + os.environ["OPEN_METEO_RELAY_SECRET"]},
+        ).prepare()
+        result._content = json.dumps(data).encode()
+        result.headers.update(headers or {})
+        return result
+
+    def test_direct_transport_when_relay_is_unset_or_disabled(self):
+        params = {"latitude": "46.2000", "longitude": "6.1000"}
+        with patch.dict(os.environ, {}, clear=True), patch.object(requests.Session, "get") as get:
+            open_meteo._transport(params)
+            get.assert_called_once_with(open_meteo.API_URL, params=params, timeout=(5, 20), allow_redirects=False)
+            get.reset_mock()
+            with self.relay_environment(OPEN_METEO_RELAY_ENABLED="0"):
+                open_meteo._transport(params)
+            get.assert_called_once_with(open_meteo.API_URL, params=params, timeout=(5, 20), allow_redirects=False)
+
+    def test_relay_transmits_exact_batch_and_reuses_cache(self):
+        with self.relay_environment(), patch.object(requests.Session, "get") as get:
+            reply = self.relay_response([payload(A), payload(B)], headers={"X-RateLimit-Cost": "2.5"})
+            get.return_value = reply
+            forecasts = open_meteo.fetch_hourly_cloud_cover_many([A, B, A], DAY)
+            self.assertEqual([f.latitude for f in forecasts], [A[0], B[0], A[0]])
+            self.assertEqual(open_meteo.fetch_hourly_cloud_cover_many([B, A], DAY), (forecasts[1], forecasts[0]))
+            get.assert_called_once_with(
+                "https://astrolover-weather-relay.pablo-mzcll.workers.dev/v1/forecast",
+                params={
+                    "latitude": "46.2000,46.2100", "longitude": "6.1000,6.1100",
+                    "models": "best_match", "hourly": ",".join(open_meteo.HOURLY_UNITS),
+                    "daily": "sunrise,sunset", "start_date": "2026-12-11", "end_date": "2026-12-18",
+                    "timezone": "auto", "timeformat": "unixtime",
+                },
+                headers={"Authorization": "Bearer synthetic-relay-token-45d12b"},
+                timeout=(5, 20), allow_redirects=False,
+            )
+            self.assertNotIn("Authorization", reply.request.headers)
+        self.assertEqual(self.quota.snapshot(), {"http_requests": 1, "locations": 2, "quota_units": 2.5})
+
+    def test_invalid_relay_configuration_fails_closed_without_charging(self):
+        for overrides in (
+            {"OPEN_METEO_RELAY_ENABLED": "typo"},
+            {"OPEN_METEO_RELAY_SECRET": ""},
+            {"OPEN_METEO_RELAY_SECRET": "bad secret\r\n"},
+            {"OPEN_METEO_RELAY_URL": ""},
+            {"OPEN_METEO_RELAY_URL": open_meteo.RELAY_URL.replace("https:", "http:")},
+            {"OPEN_METEO_RELAY_URL": open_meteo.RELAY_URL + "?other=1"},
+            {"OPEN_METEO_RELAY_URL": open_meteo.RELAY_URL.replace("workers.dev", "workers.dev.example.org")},
+            {"OPEN_METEO_RELAY_URL": open_meteo.RELAY_URL.replace("/v1/forecast", "/health")},
+        ):
+            with self.subTest(overrides=overrides), self.relay_environment(**overrides), patch.object(requests.Session, "get") as get:
+                with self.assertRaises(open_meteo.RelayConfigurationError) as error:
+                    open_meteo._request({}, 1)
+                self.assertNotIn(os.environ["OPEN_METEO_RELAY_SECRET"] or "synthetic-relay-token-45d12b", str(error.exception))
+                get.assert_not_called()
+        self.assertEqual(self.quota.snapshot()["http_requests"], 0)
+
+    def test_relay_http_errors_preserve_status_without_retry_or_direct_fallback(self):
+        with self.relay_environment(), patch.object(requests.Session, "get") as get:
+            for status in (400, 401, 403, 502, 503, 504):
+                with self.subTest(status=status):
+                    get.reset_mock()
+                    get.return_value = self.relay_response({"reason": "Erreur simulée"}, status)
+                    with self.assertRaises(requests.HTTPError) as error:
+                        open_meteo._request({}, 1)
+                    self.assertEqual(error.exception.response.status_code, status)
+                    self.assertEqual(error.exception.response.json(), {"reason": "Erreur simulée"})
+                    self.assertNotIn("Authorization", error.exception.response.request.headers)
+                    get.assert_called_once()
+                    self.assertEqual(get.call_args.args[0], open_meteo.RELAY_URL)
+
+    def test_relay_429_preserves_cost_and_persistent_suspension(self):
+        with self.relay_environment(), patch.object(requests.Session, "get") as get:
+            get.return_value = self.relay_response(
+                {"retry_after_seconds": 30}, 429,
+                {"Retry-After": "60", "X-RateLimit-Cost": "0.25"},
+            )
+            with self.assertRaises(QuotaUnavailable) as error:
+                open_meteo._request({}, 1)
+            self.assertEqual(error.exception.retry_after, 60)
+            reopened = QuotaManager(self.path, clock=lambda: self.now)
+            with patch.object(open_meteo, "stores", return_value=(self.cache, reopened)):
+                with self.assertRaises(QuotaUnavailable) as blocked:
+                    open_meteo._request({}, 1)
+                self.assertEqual(blocked.exception.retry_after, 60)
+            get.assert_called_once()
+        self.assertEqual(self.quota.snapshot()["quota_units"], 0.25)
+
+    def test_relay_cancellation_releases_reservation_before_send(self):
+        with self.relay_environment(), patch.object(requests.Session, "get") as get:
+            needed = Mock(side_effect=[True, False])
+            with self.assertRaises(open_meteo.BatchCancelled):
+                open_meteo._request({}, 1, search=True, needed=needed)
+            get.assert_not_called()
+        self.assertEqual(self.quota.snapshot()["http_requests"], 0)
+
+    def test_relay_transport_errors_and_reflections_do_not_expose_token(self):
+        with self.relay_environment(), patch.object(requests.Session, "get") as get:
+            secret = os.environ["OPEN_METEO_RELAY_SECRET"]
+            for failure in (requests.Timeout, requests.ConnectionError, requests.exceptions.SSLError):
+                with self.subTest(failure=failure):
+                    get.reset_mock()
+                    get.side_effect = failure(secret)
+                    with self.assertRaises(failure) as caught:
+                        open_meteo._request({}, 1)
+                    self.assertNotIn(secret, "".join(traceback.format_exception(caught.exception)))
+                    self.assertIsNone(caught.exception.__context__)
+                    self.assertIsNone(caught.exception.request)
+                    get.assert_called_once()
+                    self.assertEqual(get.call_args.args[0], open_meteo.RELAY_URL)
+            get.reset_mock(side_effect=True)
+            get.return_value = self.relay_response({"reason": secret}, 403)
+            with self.assertRaises(requests.RequestException) as reflected:
+                open_meteo._request({}, 1)
+            self.assertNotIn(secret, str(reflected.exception))
+            self.assertIsNone(reflected.exception.response)
+            get.assert_called_once()
+
+    def test_relay_secret_does_not_reach_bulletin_or_application_logs(self):
+        with self.relay_environment(), patch.dict(app.config, {"MET_WEATHER_FALLBACK_ENABLED": False}):
+            secret = os.environ["OPEN_METEO_RELAY_SECRET"]
+            with patch.object(requests.Session, "get", side_effect=requests.Timeout(secret)) as get:
+                with self.assertLogs(open_meteo.__name__, level="INFO") as logs:
+                    result = app.test_client().get(
+                        "/api/v1/observation",
+                        query_string={"lat": A[0], "lon": A[1], "date": DAY.isoformat()},
+                    )
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json["forecast"]["error"]["code"], "network")
+            self.assertNotIn(secret, result.get_data(as_text=True))
+            self.assertNotIn(secret, "\n".join(logs.output))
+            get.assert_called_once()
 
     def test_quota_reserves_normal_budget_and_records_attempts_atomically(self):
         self.quota.limits = ((60, 10),)

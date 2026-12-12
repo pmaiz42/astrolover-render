@@ -243,6 +243,24 @@ Les prévisions valides sont partagées entre le bulletin et la recherche. Les l
 | `ASTRO_MIN_GAIN_HOURS`, `ASTRO_HOMOGENEITY_HOURS` | 0,05 h, 0,05 h |
 | `MET_NORWAY_USER_AGENT`, `PORT` | Identifiant de projet, 5000 |
 
+## Relais Open-Meteo sur Cloudflare Workers
+
+Des réponses HTTP 429 ont été observées sur Render. Les éléments conservés ne permettent pas d’attribuer chaque incident au quota amont, à une sortie réseau partagée ou à une suspension locale déjà mémorisée. Dans son dépôt officiel, Open-Meteo documente une solution pour les Workers qui tient compte de l’en-tête `CF-Worker` sur les requêtes provenant des plages réseau Workers. Cette solution permet d’envisager un relais dédié. Elle conserve la limitation amont. [Explication d’Open-Meteo](https://github.com/open-meteo/open-meteo/issues/1726)
+
+Le relais est désactivé par défaut. Une fois activé, Flask envoie le même GET de prévisions au Worker avec une authentification Bearer. Le Worker relaie les paramètres, le statut, le corps et les en-têtes de quota. Il ne rajoute ni cache ni rejeu. Le cache, les réservations et suspensions SQLite, la concurrence et le secours météo continuent d’être gérés par AstroLover.
+
+| Variable | Valeur pour une future activation sur Render |
+| --- | --- |
+| `OPEN_METEO_RELAY_ENABLED` | `1` |
+| `OPEN_METEO_RELAY_URL` | `https://astrolover-weather-relay.pablo-mzcll.workers.dev/v1/forecast` exactement |
+| `OPEN_METEO_RELAY_SECRET` | Même valeur que `RELAY_SECRET` dans le Worker, enregistrée comme secret côté serveur |
+
+L’ouverture de l’accès amont nécessite séparément `RELAY_LIVE=1` côté Cloudflare. Le Worker a été signalé en mode désactivé avec zéro appel amont. La compatibilité a été testée avec des réponses simulées. La disponibilité réelle et l’effet sur les HTTP 429 restent à vérifier après autorisation. Une configuration incomplète bloque les nouveaux appels Open-Meteo et ne consomme pas de réservation. Une panne du relais ne déclenche aucun accès direct automatique.
+
+Pour revenir explicitement au transport direct, définir `OPEN_METEO_RELAY_ENABLED=0` ou retirer cette variable, puis appliquer la configuration serveur. Pour couper les sorties du Worker, retirer `RELAY_LIVE` côté Cloudflare. Le basculement applicatif ne purge ni le cache, ni les compteurs, ni les suspensions. La persistance effective dépend du stockage Render.
+
+Les sources originales du Worker et les tests hors ligne sont conservés dans `cloudflare/weather-relay/`. La révision signalée comme active était `87559345`. L’identité du code déployé reste à vérifier par export de cette révision. Le guide du relais décrit la publication Cloudflare, la configuration Render et la procédure à suivre lorsqu’une suspension reste en cours malgré un redémarrage. La dernière validation de l’archive a réussi avec 36 vérifications Node et 85 tests Python ciblés (170 sous-tests). Trois requêtes produites par Requests ont également été transmises à l’identique au fournisseur simulé par le Worker local. [Guide du relais météo](cloudflare/weather-relay/README.md)
+
 ## Validation hors ligne
 
 Depuis `Partie-2`, exécuter `python -m unittest discover -s tests` pour Python et `node --test tests/*.cjs` pour JavaScript. Les tests cartographiques vérifient les requêtes hebdomadaires d’événements et de phases, l’indépendance du réglage du rayon et le fonctionnement du calendrier sans Leaflet.

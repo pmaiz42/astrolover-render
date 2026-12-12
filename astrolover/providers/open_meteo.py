@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 import os
+import re
 from concurrent.futures import Future
 from contextlib import contextmanager
 from copy import deepcopy
@@ -27,6 +28,7 @@ LOG = logging.getLogger(__name__)
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
 API_URL = "https://api.open-meteo.com/v1/forecast"
+RELAY_URL = "https://astrolover-weather-relay.pablo-mzcll.workers.dev/v1/forecast"
 HOURLY_UNITS = {
     "cloud_cover": "%",
     "cloud_cover_low": "%",
@@ -106,12 +108,64 @@ def _request_slot(search, *, deadline=None, needed=None):
             _capacity.notify_all()
 
 
+class RelayConfigurationError(requests.RequestException):
+    """The relay settings do not permit an HTTP request."""
+
+
+def _relay_settings():
+    enabled = os.getenv("OPEN_METEO_RELAY_ENABLED", "").strip().lower()
+    if enabled in {"", "0", "false", "no"}:
+        return None
+    url = os.getenv("OPEN_METEO_RELAY_URL", "")
+    secret = os.getenv("OPEN_METEO_RELAY_SECRET", "")
+    if (
+        enabled not in {"1", "true", "yes"}
+        or url != RELAY_URL
+        or not re.fullmatch(r"[A-Za-z0-9._~+/\-]+=*", secret)
+    ):
+        raise RelayConfigurationError("Configuration du relais Open-Meteo invalide.")
+    return url, secret
+
+
 def _transport(params):
+    relay = _relay_settings()
     if not hasattr(_sessions, "session"):
         _sessions.session = requests.Session()
-    return _sessions.session.get(
-        API_URL, params=params, timeout=(5, 20), allow_redirects=False
-    )
+    if relay is None:
+        return _sessions.session.get(
+            API_URL, params=params, timeout=(5, 20), allow_redirects=False
+        )
+
+    url, secret = relay
+    try:
+        response = _sessions.session.get(
+            url,
+            params=params,
+            headers={"Authorization": f"Bearer {secret}"},
+            timeout=(5, 20),
+            allow_redirects=False,
+        )
+    except requests.RequestException as error:
+        # Retain the failure category without the original exception or request.
+        failure = next(
+            (
+                cls for cls in (
+                    requests.exceptions.SSLError, requests.Timeout, requests.ConnectionError
+                ) if isinstance(error, cls)
+            ),
+            requests.RequestException,
+        )
+    else:
+        if response.request is not None:
+            response.request.headers.pop("Authorization", None)
+        if (
+            secret in str(response.reason)
+            or any(secret in value for value in response.headers.values())
+            or secret.encode("ascii") in response.content
+        ):
+            raise requests.RequestException("Réponse du relais Open-Meteo refusée.")
+        return response
+    raise failure("Transport du relais Open-Meteo indisponible.")
 
 
 def _request(
@@ -131,6 +185,7 @@ def _request(
             )
         if needed is not None and not needed():
             raise BatchCancelled()
+        _relay_settings()  # Reject invalid configuration before charging an attempt.
         db_started = monotonic()
         _, quota = stores()
         reservation = quota.reserve(locations, search=search, allow_partial=search)

@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import worker from './worker.mjs';
+const ENV = { RELAY_SECRET: 'test-only-not-a-real-secret', RELAY_LIVE: '1' };
+const OFF = { RELAY_SECRET: ENV.RELAY_SECRET };
+const AUTH = { Authorization: `Bearer ${ENV.RELAY_SECRET}` };
+let calls = [];
+let response = () => new Response('{"ok":true}', {headers:{'Content-Type':'application/json'}});
+// Le vrai fetch n'est jamais utilisé, même si un test échoue.
+globalThis.fetch = async (target, options) => { calls.push({target,options}); return response(target,options); };
+const params = (n=1,days=2) => new URLSearchParams({latitude:Array.from({length:n},(_,i)=>(46+i/100).toFixed(4)).join(','),longitude:Array.from({length:n},(_,i)=>(6+i/100).toFixed(4)).join(','),models:'best_match',hourly:'cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,relative_humidity_2m,precipitation,is_day',daily:'sunrise,sunset',start_date:'2026-12-12',end_date:`2026-12-${11+days}`,timezone:'auto',timeformat:'unixtime'});
+const req = (p=params(), env=ENV, headers=AUTH, path='/v1/forecast', method='GET') => worker.fetch(new Request(`https://relay.example${path}?${p}`,{headers,method}),env);
+let count=0;
+async function check(name,fn){calls=[]; await fn(); count++; console.log('PASS',name);}
+await check('missing secret configuration',async()=>{assert.equal((await req(params(),{})).status,503);assert.equal(calls.length,0)});
+await check('no authorization',async()=>{assert.equal((await req(params(),ENV,{})).status,401);assert.equal(calls.length,0)});
+await check('wrong authorization',async()=>{assert.equal((await req(params(),ENV,{Authorization:'Bearer invalid'})).status,401);assert.equal(calls.length,0)});
+await check('health disabled',async()=>{let r=await req(params(),OFF,AUTH,'/health');assert.equal(r.status,200);assert.equal((await r.json()).mode,'disabled');assert.equal(calls.length,0)});
+await check('health live never calls upstream',async()=>{let r=await req(params(),ENV,AUTH,'/health');assert.equal((await r.json()).upstream_calls,0);assert.equal(calls.length,0)});
+await check('forecast disabled by default',async()=>{assert.equal((await req(params(),OFF)).status,503);assert.equal(calls.length,0)});
+await check('unknown path',async()=>{assert.equal((await req(params(),ENV,AUTH,'/other')).status,404);assert.equal(calls.length,0)});
+await check('wrong method',async()=>{assert.equal((await req(params(),ENV,AUTH,'/v1/forecast','POST')).status,405);assert.equal(calls.length,0)});
+for(const [n,d] of [[1,2],[3,8],[46,8],[17,4]]) await check(`${n} points, ${d} days; exact query and no secret`,async()=>{let p=params(n,d);let r=await req(p);assert.equal(r.status,200);assert.equal(calls.length,1);assert.equal(calls[0].target.href,'https://api.open-meteo.com/v1/forecast?'+p);assert.equal(calls[0].options.redirect,'manual');assert.equal(calls[0].options.cache,'no-store');assert.equal(new Headers(calls[0].options.headers).has('Authorization'),false);assert.equal(new Headers(calls[0].options.headers).has('Cookie'),false)});
+await check('historical helper profile',async()=>{let p=new URLSearchParams({latitude:'1e-7',longitude:'-180',models:'best_match',hourly:'cloud_cover',forecast_days:'5',timezone:'auto',timeformat:'unixtime'});assert.equal((await req(p)).status,200);assert.equal(calls.length,1)});
+for(const [name,edit] of Object.entries({unknown:p=>p.set('url','https://other.example'),duplicate:p=>p.append('latitude','1'),empty:p=>p.set('latitude',''),unequal:p=>p.set('latitude','1,2'),nonfinite:p=>p.set('latitude','NaN'),bounds:p=>p.set('longitude','181'),badDate:p=>p.set('start_date','2026-02-30'),tooLong:p=>p.set('end_date','2026-12-20'),tooShort:p=>p.set('end_date','2026-12-12'),mixed:p=>p.set('forecast_days','5'),model:p=>p.set('models','other'),field:p=>p.set('hourly','temperature_2m'),missing:p=>p.delete('daily')})) await check('reject '+name,async()=>{let p=params();edit(p);assert.equal((await req(p)).status,400);assert.equal(calls.length,0)});
+await check('reject 47 points',async()=>{assert.equal((await req(params(47))).status,400);assert.equal(calls.length,0)});
+for(const status of [200,400,429,503,302]) await check(`preserve upstream ${status}, body and quota headers`,async()=>{const body='{"reason":"test","retry_after":42}'; const h={'Content-Type':'application/json','Retry-After':'42','X-RateLimit-Cost':'0','X-RateLimit-Remaining':'10','X-RateLimit-Limit':'100','X-RateLimit-Reset':'1797120034','X-RateLimit-Window':'day','Location':'https://other.example'};response=()=>new Response(body,{status,headers:h});let r=await req();assert.equal(r.status,status);assert.equal(await r.text(),body);for(const k of Object.keys(h).filter(k=>k!=='Location'))assert.equal(r.headers.get(k),h[k]);assert.equal(r.headers.has('Location'),false);assert.equal(calls.length,1)});
+await check('oversize success rejected',async()=>{response=()=>new Response(new Uint8Array(2097153));assert.equal((await req()).status,502);assert.equal(calls.length,1)});
+await check('oversize 429 still suspends',async()=>{response=()=>new Response(new Uint8Array(2097153),{status:429,headers:{'Retry-After':'90'}});let r=await req();assert.equal(r.status,429);assert.equal(r.headers.get('Retry-After'),'90');assert.equal(calls.length,1)});
+await check('transport failure no retries',async()=>{response=()=>{throw new Error('simulated network error')};assert.equal((await req()).status,502);assert.equal(calls.length,1)});
+await check('timeout no retries',async()=>{const nativeSetTimeout=globalThis.setTimeout;globalThis.setTimeout=(fn,ms)=>nativeSetTimeout(fn,5);try{response=(_target,options)=>new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true}));assert.equal((await req()).status,504);assert.equal(calls.length,1)}finally{globalThis.setTimeout=nativeSetTimeout}});
+console.log(`${count} tests passed; fetch entirely mocked.`);
