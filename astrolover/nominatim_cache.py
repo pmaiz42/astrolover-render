@@ -92,6 +92,10 @@ class GeocodeCache:
             elif active is not None or saw_owner or self.elapsed() - since >= 0.1:
                 break
             self.wait(min(0.05, max(0, until - self.elapsed())))
+        # The owner can publish the result between lookup() and active_key().
+        cached = self.lookup(key)
+        if cached is not None:
+            return cached
         raise GeocodeUnavailable("busy")
 
     def admit(self, key, provider):

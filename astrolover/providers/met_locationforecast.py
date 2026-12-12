@@ -6,21 +6,15 @@ import os
 import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from decimal import ROUND_DOWN, Decimal
+from email.utils import parsedate_to_datetime
+from threading import local
 
 import requests
 import logging
 from urllib.parse import urljoin, urlsplit
 
-from astrolover.met_cache import forecast_cache, met_cache
-from astrolover.providers.met_norway import (
-    _CACHE_HEADERS,
-    _coordinate,
-    _freshness,
-    _http_date,
-    _retry_at,
-    _transport,
-    MAX_RESPONSE_BYTES,
-)
+from astrolover.met_cache import met_cache
 
 URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
 ACCEPT = "application/json"
@@ -34,6 +28,80 @@ _FIELDS = {
     "humidity": ("relative_humidity", "%"),
 }
 LOG = logging.getLogger(__name__)
+_SESSIONS = local()
+_CACHE_HEADERS = ("Cache-Control", "Expires", "Last-Modified", "Date", "Age")
+MAX_RESPONSE_BYTES = 512 * 1024
+
+
+def _transport(url, params, headers, *, timeout=(3, 5), allow_redirects=False):
+    if not hasattr(_SESSIONS, "session"):
+        _SESSIONS.session = requests.Session()
+    return _SESSIONS.session.get(url, params=params, headers=headers, timeout=timeout, allow_redirects=allow_redirects)
+
+
+
+def _coordinate(value):
+    rounded = Decimal(str(value)).quantize(Decimal(".0001"), rounding=ROUND_DOWN)
+    if rounded == 180:
+        rounded = Decimal("-180")
+    return f"{rounded if rounded else Decimal(0):.4f}"
+
+
+def _http_date(value):
+    if value:
+        try:
+            result = parsedate_to_datetime(value)
+            if result.tzinfo is not None:
+                return result.timestamp()
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return None
+
+
+def _directive_seconds(value):
+    if value and value.isascii() and value.isdecimal() and len(value) <= 12:
+        return int(value)
+    return None
+
+
+def _freshness(headers, now, *, fallback_ttl):
+    controls = dict(
+        (name.strip().lower(), val.strip().strip('"'))
+        for part in headers.get("Cache-Control", "").split(",")
+        for name, _, val in (part.strip().partition("="),)
+        if name
+    )
+    origin_date = _http_date(headers.get("Date"))
+    expires = _http_date(headers.get("Expires"))
+    age = max(
+        _directive_seconds(headers.get("Age")) or 0,
+        now - origin_date if origin_date else 0,
+    )
+    lifetime = _directive_seconds(controls.get("s-maxage", controls.get("max-age")))
+    if lifetime is not None:
+        until = now + max(0, lifetime - age)
+    elif expires is not None:
+        until = expires
+        if origin_date is not None:
+            until = min(until, now + max(0, expires - origin_date - age))
+    else:
+        until = now + fallback_ttl
+    # Also respect the provider's explicit minimum interval between requests.
+    fresh_until = now if "no-cache" in controls else until
+    next_request = max(now + 1, expires or now, fresh_until)
+    store = (
+        not ({"no-store", "private"} & controls.keys()) and headers.get("Vary") != "*"
+    )
+    return fresh_until, next_request, store
+
+
+def _retry_at(headers, now, default):
+    raw = headers.get("Retry-After", "").strip()
+    seconds = _directive_seconds(raw)
+    return max(
+        now + 1,
+        now + seconds if seconds is not None else _http_date(raw) or now + default,
+    )
 
 
 def _safe_compact_transport(url, params, headers, *, timeout=(1.5, 2.5), max_redirects=2, before_request=None):
@@ -261,11 +329,11 @@ def fetch_locationforecast(latitude, longitude, *, allow_stale=True):
     ).hexdigest()
     key = hashlib.sha256(json.dumps([request_key, agent, ACCEPT]).encode()).hexdigest()
     try:
-        cache = forecast_cache(met_cache().path)
+        cache = met_cache()
         entry = cache.get(key)
         if entry and entry["expires"] > cache.clock():
             return {**entry, "stale": False, "cache": "hit"}
-        # Weather locks do not hold the SQLite transaction or a Sunrise lock.
+        # Weather locks do not hold a SQLite transaction.
         with cache.weather_flight(request_key) as locked:
             entry = cache.get(key)
             now = cache.clock()

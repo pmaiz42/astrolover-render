@@ -24,14 +24,16 @@ class NominatimProviderTests(TestCase):
             mock_get.return_value.status_code = 200
             mock_get.return_value.json.return_value = {
                 "display_name": "Plainpalais, Genève, Suisse",
-                "address": {"city": "Genève", "country": "Suisse"},
+                "address": {"city": "Genève", "country": "Suisse", "postcode": "1205", "unrelated": "ignored"},
             }
 
             first = nominatim.reverse_geocode(*key)
             second = nominatim.reverse_geocode(*key)
 
         self.assertEqual(first["name"], "Genève")
+        self.assertEqual(first["display_name"], "Plainpalais, Genève, Suisse")
         self.assertEqual(first["country"], "Suisse")
+        self.assertEqual(first["address"], {"city": "Genève", "country": "Suisse", "postcode": "1205"})
         self.assertEqual(first, second)
         self.assertEqual(mock_get.call_count, 1)
         self.assertEqual(mock_get.call_args.kwargs["params"]["zoom"], 18)

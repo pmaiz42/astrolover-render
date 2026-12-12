@@ -16,9 +16,8 @@ from test_weather_optimization import DAY, STAMP, payload
 from app import app
 from astrolover import service
 from astrolover.best_location import search_best_location
-from astrolover.met_cache import MetCache, MetForecastCache
+from astrolover.met_cache import MetForecastCache
 from astrolover.providers import met_locationforecast as met
-from astrolover.providers import met_norway as moon
 from astrolover.providers import open_meteo as om
 from astrolover.quota_manager import QuotaManager
 from astrolover.weather_cache import WeatherCache
@@ -77,12 +76,9 @@ class MetLocationforecastTests(TestCase):
         tmp = self.enterContext(TemporaryDirectory())
         self.path = Path(tmp) / "met.sqlite"
         self.now = STAMP
-        self.moon_cache = MetCache(self.path, clock=lambda: self.now, wait=self.wait)
         self.cache = MetForecastCache(self.path, clock=lambda: self.now, wait=self.wait)
         self.enterContext(patch.dict("os.environ", {"MET_NORWAY_USER_AGENT": AGENT}))
-        self.enterContext(patch.object(met, "met_cache", return_value=self.moon_cache))
-        self.enterContext(patch.object(met, "forecast_cache", return_value=self.cache))
-        self.enterContext(patch.object(moon, "met_cache", return_value=self.moon_cache))
+        self.enterContext(patch.object(met, "met_cache", return_value=self.cache))
         self.transport = self.enterContext(
             patch.object(met, "_transport", return_value=reply(compact()))
         )
@@ -95,7 +91,7 @@ class MetLocationforecastTests(TestCase):
         self.now += 1800
         with patch.object(
             met,
-            "forecast_cache",
+            "met_cache",
             return_value=MetForecastCache(self.path, clock=lambda: self.now),
         ):
             again = met.fetch_locationforecast(46.20449, 6.14329)
@@ -161,54 +157,31 @@ class MetLocationforecastTests(TestCase):
         self.assertEqual({entry["cache"] for entry in data}, {"hit", "validated"})
         self.transport.assert_called_once()
 
-    def test_weather_429_pauses_sunrise_and_weather_for_other_points(self):
+    def test_weather_429_pauses_weather_for_other_points(self):
         self.transport.return_value = reply(status=429, **{"Retry-After": "240"})
         with self.assertRaisesRegex(met.ForecastUnavailable, "quota"):
             met.fetch_locationforecast(*ORIGIN)
-        with patch.object(moon, "_transport") as transport:
-            with self.assertRaises(moon.LunarUnavailable):
-                moon.fetch_moon_day(*ORIGIN, DAY, "Europe/Zurich")
-            transport.assert_not_called()
         with self.assertRaisesRegex(met.ForecastUnavailable, "quota"):
             met.fetch_locationforecast(47, 6)
-        self.assertEqual(self.moon_cache.pause("any")[0], self.now + 240)
+        self.assertEqual(self.cache.pause("any")[0], self.now + 240)
         self.transport.assert_called_once()
 
-    def test_sunrise_429_pauses_weather(self):
-        with patch.object(
-            moon, "_transport", return_value=reply(status=429, **{"Retry-After": "100"})
-        ):
-            with self.assertRaises(moon.LunarUnavailable):
-                moon.fetch_moon_day(*ORIGIN, DAY, "Europe/Zurich")
-        with self.assertRaises(met.ForecastUnavailable):
-            met.fetch_locationforecast(*ORIGIN)
-        self.transport.assert_not_called()
-
-    def test_shared_normal_pacing_and_no_cache_mix(self):
+    def test_distinct_points_keep_global_pacing_and_create_only_compact_entries(self):
         sends = []
 
         def timing(*args, **kwargs):
             sends.append(self.now)
             return reply(compact())
 
-        with patch.object(
-            moon, "_transport", side_effect=lambda *a: self.record_lunar(sends)
-        ):
-            moon.fetch_moon_day(*ORIGIN, DAY, "Europe/Zurich")
         self.transport.side_effect = timing
         met.fetch_locationforecast(*ORIGIN)
+        met.fetch_locationforecast(47, 6)
         self.assertAlmostEqual(sends[1] - sends[0], 0.11, places=4)
         with closing(self.cache.connect()) as db:
-            self.assertEqual(
-                db.execute("SELECT count(*) FROM moon_cache").fetchone()[0], 1
-            )
-            self.assertEqual(
-                db.execute("SELECT count(*) FROM forecast_cache").fetchone()[0], 1
-            )
-
-    def record_lunar(self, sends):
-        sends.append(self.now)
-        return reply({"properties": {"moonphase": {"value": 5}}})
+            self.assertIsNone(db.execute(
+                "SELECT name FROM sqlite_master WHERE name = 'moon_cache'"
+            ).fetchone())
+            self.assertEqual(db.execute("SELECT count(*) FROM forecast_cache").fetchone()[0], 2)
 
     def test_evicted_payload_keeps_minimum_request_delay(self):
         met.fetch_locationforecast(*ORIGIN)
@@ -232,9 +205,6 @@ class BulletinFallbackTests(TestCase):
             patch.object(om, "stores", return_value=(self.weather, self.quota))
         )
         self.enterContext(patch.object(met, "met_cache", return_value=self.met_cache))
-        self.enterContext(
-            patch.object(met, "forecast_cache", return_value=self.met_cache)
-        )
         self.enterContext(patch.dict("os.environ", {"MET_NORWAY_USER_AGENT": AGENT}))
         self.enterContext(
             patch.dict(app.config, {"MET_WEATHER_FALLBACK_ENABLED": True})
@@ -246,11 +216,6 @@ class BulletinFallbackTests(TestCase):
         )
         self.enterContext(
             patch.object(service, "wall_time", side_effect=lambda: self.now)
-        )
-        self.enterContext(
-            patch.object(
-                service, "fetch_moon_day", side_effect=moon.LunarUnavailable("network")
-            )
         )
         self.primary = self.enterContext(
             patch.object(om, "_transport", return_value=reply(payload(ORIGIN)))

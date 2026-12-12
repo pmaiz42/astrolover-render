@@ -33,16 +33,13 @@
   }
 
   let point = defaultPoint;
+  let observationZone;
   const marker = map ? L.marker([point.lat, point.lon]).addTo(map) : null;
   const searchRadius = document.querySelector("#search-radius");
   const searchRadiusValue = document.querySelector("#search-radius-value");
   const searchButton = document.querySelector("#search-button");
   const searchStatus = document.querySelector("#search-status");
   const returnLocationButton = document.querySelector("#return-location");
-  const coordinateForm = document.querySelector("#coordinate-form");
-  const latitudeInput = document.querySelector("#latitude-input");
-  const longitudeInput = document.querySelector("#longitude-input");
-  const coordinateStatus = document.querySelector("#coordinate-status");
   const radiusCircle = map ? L.circle([point.lat, point.lon], {
     radius: Number(searchRadius.value) * 1000,
     color: "#31556a",
@@ -168,35 +165,20 @@
     map.setView([latitude, displayLongitude(longitude)], Math.max(map.getZoom(), minimumZoom), options);
   }
 
-  function setPoint(latitude, longitude, { preserveSearch = false, localName = null, deferred = !preserveSearch } = {}) {
+  function setPoint(latitude, longitude, { preserveSearch = false, localName = null, geocode = null, mapSelection = false, deferred = !preserveSearch } = {}) {
     if (!preserveSearch) resetSearchState();
     const normalizedLongitude = ((longitude + 180) % 360 + 360) % 360 - 180;
-    point = { lat: latitude, lon: normalizedLongitude, localName };
+    if (latitude !== point.lat || normalizedLongitude !== point.lon) observationZone = undefined;
+    point = { lat: latitude, lon: normalizedLongitude, localName, geocode };
     syncMapPoint();
     document.querySelector("#coordinates").textContent =
       `${point.lat.toFixed(4)}, ${point.lon.toFixed(4)}`;
-    if (latitudeInput) latitudeInput.value = String(point.lat);
-    if (longitudeInput) longitudeInput.value = String(point.lon);
-    updatePlaceName();
+    renderSelectedDate();
+    updatePlaceName(mapSelection);
     return loadObservation({ deferred });
   }
 
-  coordinateForm?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const latitude = Number(latitudeInput.value);
-    const longitude = Number(longitudeInput.value);
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
-      || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
-      coordinateStatus.textContent = "Coordonnées invalides : latitude −90 à 90, longitude −180 à 180.";
-      coordinateStatus.className = "status error";
-      return;
-    }
-    coordinateStatus.textContent = "";
-    coordinateStatus.className = "status";
-    setPoint(latitude, longitude, { deferred: false });
-  });
-
-  map?.on("click", (event) => setPoint(event.latlng.lat, event.latlng.lng));
+  map?.on("click", (event) => setPoint(event.latlng.lat, event.latlng.lng, { mapSelection: true }));
   map?.on("move", syncMapPoint);
   function updateRadiusTrack() {
     const { value, min, max } = searchRadius;
@@ -237,35 +219,115 @@
     controller.abort();
   }
 
-  function updatePlaceName() {
+  function placeLabels(data) {
+    const address = data.address || {};
+    const road = address.road || address.pedestrian || address.path || address.cycleway || address.street;
+    const locality = address.city || address.town || address.municipality || address.village || address.hamlet || data.locality;
+    const region = address.state || address.region || address.province || address.department || address.county;
+    const country = address.country || data.country;
+    const seen = new Set();
+    function unique(label) {
+      const value = label?.trim();
+      const key = value?.toLocaleLowerCase("fr");
+      if (!key || seen.has(key)) return null;
+      seen.add(key);
+      return value;
+    }
+    const displayParts = (data.display_name || "").split(",");
+    if (!Object.keys(address).length) {
+      return [data.name !== data.locality ? data.name : null, ...displayParts, data.name, locality, country]
+        .map(unique).filter(Boolean);
+    }
+    const street = road ? [road, address.house_number].filter(Boolean).join(" ") : null;
+    const feature = data.name !== locality && data.name !== street && data.name !== road ? data.name : null;
+    return [
+      unique(feature),
+      unique(street),
+      [unique(address.postcode), unique(locality)].filter(Boolean).join(" "),
+      [unique(region), unique(country)].filter(Boolean).join(" · "),
+    ].filter(Boolean);
+  }
+
+  function updatePlaceName(mapSelection = false) {
     stopPlaceLookup();
     const placeName = document.querySelector("#place-name");
+    const administration = document.querySelector("#place-administration");
+    const source = document.querySelector("#place-source");
+    const status = document.querySelector("#place-status");
     const { lat, lon, localName } = point;
-    placeName.textContent = localName || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
-    if (localName || mapContainer.dataset?.geocodeEnabled === "false") return;
+    placeName.textContent = localName || "Point sur la carte";
+    administration.textContent = "";
+    source.hidden = true;
+    status.textContent = "";
+    function showPlace(data) {
+      const labels = placeLabels(data);
+      if (!labels.length) return false;
+      placeName.textContent = labels.shift();
+      administration.textContent = labels.join("\n");
+      source.hidden = data.source !== "OpenStreetMap";
+      status.textContent = "Nom approximatif";
+      return true;
+    }
+    if (point.geocode && showPlace(point.geocode)) return;
+    if (!mapSelection) return;
+    if (mapContainer.dataset?.geocodeEnabled !== "true") {
+      status.textContent = "Géocodage désactivé.";
+      return;
+    }
 
+    status.textContent = "Recherche du nom du lieu…";
     const lookup = { controller: new AbortController() };
     activeLocationLookup = lookup;
-    lookup.deadline = setTimeout(stopPlaceLookup, 3000);
+    lookup.deadline = setTimeout(() => {
+      status.textContent = "Nom du lieu indisponible.";
+      stopPlaceLookup();
+    }, 3000);
     lookup.scheduled = setTimeout(async () => {
       const params = new URLSearchParams({ lat: lat.toFixed(4), lon: lon.toFixed(4) });
       try {
         const response = await fetch(`/api/v1/location?${params}`, {
           signal: lookup.controller.signal,
         });
-        if (!response.ok) return;
+        if (!response.ok) throw new Error();
         const data = await response.json();
         if (activeLocationLookup !== lookup) return;
-        const labels = [data.name, data.locality, data.country].filter(
-          (label, index, labels) => label && labels.indexOf(label) === index,
-        );
-        if (labels.length) placeName.textContent = labels.join(" - ");
+        if (!showPlace(data)) throw new Error();
+        point.geocode = data;
       } catch {
-        // The coordinates already identify the point even if the lookup fails.
+        if (activeLocationLookup === lookup) status.textContent = "Nom du lieu indisponible.";
       } finally {
         if (activeLocationLookup === lookup) stopPlaceLookup();
       }
     }, 300);
+  }
+
+  function renderSelectedDate() {
+    const date = document.querySelector("#selected-date");
+    const day = parseDate(selectedDate);
+    date.setAttribute("datetime", selectedDate);
+    date.textContent = new Intl.DateTimeFormat("fr-CH", {
+      timeZone: "UTC", dateStyle: "full",
+    }).format(day);
+    const zone = document.querySelector("#selected-zone");
+    if (!observationZone) {
+      zone.textContent = "Fuseau du lieu indisponible";
+      return;
+    }
+    const { name, source } = observationZone;
+    if (source === "utc_fallback") {
+      zone.textContent = "UTC+00:00 utilisé par défaut";
+      return;
+    }
+    const formatter = new Intl.DateTimeFormat("en", { timeZone: name, timeZoneName: "longOffset" });
+    function offsetAt(instant) {
+      return formatter.formatToParts(instant).find(({ type }) => type === "timeZoneName").value;
+    }
+    day.setUTCHours(12);
+    const [, sign, hours, minutes, seconds] = /^GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(offsetAt(day)) || [];
+    const offsetMs = sign ? (sign === "-" ? -1 : 1)
+      * (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds || 0)) * 1000 : 0;
+    const offset = offsetAt(new Date(day.getTime() - offsetMs)).slice(3) || "+00:00";
+    zone.textContent = `${name} · UTC${offset}${source === "offline_approximate" ? " (estimé)" : ""}`;
   }
 
   function formatTime(value) {
@@ -275,6 +337,12 @@
       hour: "2-digit",
       minute: "2-digit",
     }).format(new Date(value));
+  }
+
+  function formatLunarEvent(times, status) {
+    if (status === "unavailable") return "Calcul indisponible";
+    if (status === "no_event") return "Aucun pendant cette journée";
+    return times.map(formatTime).join(", ") || "Calcul indisponible";
   }
 
   function parseDate(value) {
@@ -307,6 +375,7 @@
     cancelActiveSearch("Recherche annulée car la date a changé.");
     hasUserSelectedDate = true;
     selectedDate = value;
+    renderSelectedDate();
     visibleWeekStart = startOfWeek(value);
     renderCalendar();
     loadWeekEvents();
@@ -325,14 +394,6 @@
   function renderEventSummary() {
     const summary = document.querySelector("#event-summary");
     summary.replaceChildren();
-    document.querySelector("#event-summary-date").textContent = selectedDate
-      ? `Événements — ${new Intl.DateTimeFormat("fr-CH", {
-        timeZone: "UTC",
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-      }).format(parseDate(selectedDate))}`
-      : "";
     if (loadedEventDates.has(selectedDate) || eventsByDate.has(selectedDate)) {
       const events = eventsByDate.get(selectedDate) || [];
       if (!events.length) {
@@ -665,6 +726,7 @@
           ...(hour.time.slice(14, 16) !== "00" ? { minute: "2-digit" } : {}),
         }).format(new Date(hour.time));
       }
+      if (label.textContent.length > 4) wrapper.className += " chart-column-wide";
       wrapper.append(bar, label);
       chart.append(wrapper);
     });
@@ -680,12 +742,11 @@
       ? `${data.moon.phase}${data.moon.phase_source === "local" ? " (calcul local)" : ""}`
       : "Phase indisponible";
     document.querySelector(".moon-icon").textContent = data.moon.icon || "";
-    const moonrise = data.moon.moonrise.map(formatTime).join(", ") || "—";
-    const moonset = data.moon.moonset.map(formatTime).join(", ") || "—";
-    document.querySelector("#moon-events").textContent = data.moon.status === "unavailable"
-      ? "Horaires lunaires indisponibles" : `Lever : ${moonrise} · Coucher : ${moonset}`;
-    document.querySelector("#moon-events").title = data.moon.source === "local" || data.moon.source === "mixed"
-      ? "Horaires calculés localement en tout ou partie" : "";
+    const moonrise = formatLunarEvent(data.moon.moonrise, data.moon.moonrise_status);
+    const moonset = formatLunarEvent(data.moon.moonset, data.moon.moonset_status);
+    document.querySelector("#moon-events").textContent = `Lever : ${moonrise} · Coucher : ${moonset}`;
+    document.querySelector("#moon-events").title = data.moon.source === "local"
+      ? "Horaires calculés localement sur la journée civile" : "";
     weatherUnavailable = data.forecast.status === "unavailable";
     const metFallback = data.forecast.source === "met_norway";
     searchBlockedByWeather = weatherUnavailable || metFallback || data.forecast.stale === true;
@@ -792,7 +853,7 @@
     setSearchState(searchState);
     for (const id of ["sunset", "sunrise", "moon-phase", "moon-events"]) {
       const field = document.getElementById(id);
-      field.textContent = "—";
+      field.textContent = id === "moon-events" ? "Calcul des horaires lunaires…" : "—";
       field.title = "";
     }
     document.querySelector(".moon-icon").textContent = "";
@@ -816,6 +877,8 @@
       const calendar = updateTimezone(data.timezone, {
         adjustDate: data.timezone_source !== "utc_fallback",
       });
+      observationZone = data.timezone ? { name: data.timezone, source: data.timezone_source } : undefined;
+      renderSelectedDate();
       if (calendar?.dateChanged) {
         activeObservation = null;
         return loadObservation();
@@ -825,6 +888,7 @@
     } catch (error) {
       if (activeObservation === job) {
         document.querySelector("#recommendation-time").textContent = "Prévisions indisponibles";
+        document.querySelector("#moon-events").textContent = "Horaires lunaires indisponibles";
         showError(`Prévisions indisponibles : ${error.message}`);
       }
       return false;
@@ -992,6 +1056,7 @@
 
   startMapResize();
 
+  renderSelectedDate();
   renderCalendar();
   loadWeekEvents();
   updatePlaceName();

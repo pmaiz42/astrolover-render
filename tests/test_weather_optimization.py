@@ -743,10 +743,7 @@ class WeatherTests(TestCase):
 
     def test_observation_and_search_use_same_objective(self):
         forecast = open_meteo._parse_multi_forecast(payload(), DAY)
-        with patch("astrolover.service.fetch_moon_day", return_value={}):
-            observation = build_observation(
-                *A, DAY, weather_provider=lambda *_: forecast
-            )
+        observation = build_observation(*A, DAY, weather_provider=lambda *_: forecast)
         evaluation = best_location._evaluate(
             project(*A, A), forecast, (forecast.sunset, forecast.sunrise), 50, 2
         )

@@ -1630,3 +1630,88 @@ La suite Python après ajout des tests de redirection et de la désactivation No
 La route `/api/v1/location` refuse désormais le géocodage lorsque `NOMINATIM_AUTO_ENABLED` est absent ou vaut `0`; l’interface publiée ne transmet donc aucune coordonnée automatiquement. Les tests historiques du fournisseur restent exécutables avec activation explicite de l’environnement. Les requêtes MET comptent l’appel initial et chaque saut de redirection dans l’admission locale, sans modifier les suspensions SQLite.
 
 Gunicorn **26.0.0** est installé dans `.venv`, validé par la suite hors ligne et fixé dans `requirements.txt`. La perte des bases Render ne peut pas préserver une suspension sans stockage durable : la procédure conservatrice est la désactivation manuelle du fournisseur concerné jusqu’à l’échéance observée.
+
+## Interface AstroLover — 12 décembre 2026
+
+La grille Firefox réserve une rangée à l’en-tête et aligne les deux cartes Lieu choisi et Date choisie sur le calendrier. Les deux colonnes ont la même largeur sur ordinateur. Les espacements principaux, les marges du cadre et les arrondis des cartes utilisent la même valeur de 12 px. Les deux cartes solaires et la synthèse des événements ont une hauteur commune. La carte Leaflet conserve 40 vh, et le document défile verticalement lorsque le contenu dépasse la fenêtre.
+
+La sélection manuelle passe par Leaflet. Le clavier utilise les flèches pour déplacer la carte et Entrée pour valider son centre. Le calendrier reste la commande de sélection de la date. La carte de date affiche le fuseau du lieu et le décalage à midi local pour le jour choisi, avec un libellé dédié aux estimations et au repli UTC. La recherche du meilleur endroit conserve le déclenchement explicite et le rayon initial de 5 km, réglable de 1 à 50 km.
+
+Le géocodage reste désactivé par défaut côté serveur et côté navigateur. En simulation, le libellé détaillé fourni par Nominatim s’ajoute aux champs historiques. L’interface retire les doublons, affiche l’attribution pour un résultat OpenStreetMap et garde les coordonnées visibles pendant le chargement ou en cas d’échec. Les anciennes entrées du cache restent lisibles. La fréquence, le cache et les paramètres des requêtes n’ont pas changé.
+
+### Validation locale
+
+Firefox ESR 153.9.0 à 100 % avec un DPR de 1, aux dimensions historiques 1920 × 1080, 1440 × 900, 1366 × 768, 1280 × 720 et 901 × 720. La matrice couvre le volet météo ouvert et fermé pour Open-Meteo, MET Norway Compact et un scénario d’indisponibilité. Les réponses des routes métier et les tuiles sont simulées sur localhost. Les 30 configurations vérifient l’absence de débordement horizontal du document, l’égalité des dimensions et les alignements des cartes, le maintien du focus lors du choix d’un jour, la sélection d’un point au clavier et le retour du fuseau. Le banc inclut un libellé géographique long, un chargement visible et un HTTP 503 simulé. Le fond de carte des captures est un motif de test.
+
+Ratios calculés sur les couleurs de l’interface, texte ou élément sur son fond.
+
+| Élément | Premier plan | Fond | Ratio |
+| --- | --- | --- | ---: |
+| Texte secondaire sur le thème nuit | `#d6e5ec` | `#243f55` | 8,49:1 |
+| Libellés des cartes | `#465b6a` | `#ffffff` | 7,08:1 |
+| Libellé du créneau conseillé | `#58736f` | `#f2f8f6` | 4,77:1 |
+| Attribution sur les cartes blanches | `#536b7b` | `#ffffff` | 5,59:1 |
+| Erreur du calendrier | `#973b34` | `#ffffff` | 7,02:1 |
+| Indicateur de focus sur les cartes blanches | `#1c6f9f` | `#ffffff` | 5,49:1 |
+| Barres météo | `#89b2c6` | `#243f55` | 4,82:1 |
+| Piste du rayon de recherche | `#718c9b` | `#f2f8f6` | 3,30:1 |
+
+Les captures Firefox et les mesures de géométrie sont dans `/tmp/astrolover-firefox-2026-12-12.zip`. Les comparaisons de contraste couvrent les éléments ci-dessus.
+
+Python 3.13 et pytest, avec `PYTHONPATH=tests`, ont exécuté 171 tests et 200 sous-tests avec succès au dernier passage. Le test de concurrence Nominatim a renvoyé ponctuellement `busy` lors d’un passage intermédiaire. La suite JavaScript sous Node 24 compte 25 réussites. Les assertions relatives au lieu vérifient désormais séparément le libellé, les coordonnées et le statut. Les tests Python de géocodage vérifient aussi que le libellé détaillé survit à la lecture du cache.
+
+## Ajustement à la hauteur utile de Firefox et géocodage volontaire
+
+Le premier banc vérifiait la largeur sans comparer la hauteur du document à celle de la fenêtre. À 901 × 720 avec le volet ouvert, le scénario Compact et le nom détaillé occupaient environ 968 px. Le calendrier et la sélection atteignaient 274 px, les cartes solaires et événement occupaient environ 100 px chacune et l’en-tête isolait les instructions sur une seconde rangée. La nouvelle grille compacte regroupe l’en-tête, retire les rangées vides du calendrier et place le rayon et le bouton sur une ligne. Elle garde les marges, espacements et arrondis principaux à 12 px, la carte à 40 vh et la hauteur commune du Soleil et des événements. Les crédits restent dans le flux de la page.
+
+Le géocodage se déclenche uniquement depuis le clic Leaflet ou Entrée sur la carte. La recherche du meilleur endroit et le retour au point de départ réutilisent au besoin le résultat déjà reçu, sans requête. Les réponses JSONv2 exposent les champs d’adresse disponibles en plus des champs historiques. L’interface sépare le lieu, la voie, le code postal et la localité, la région et le pays. Elle indique que le nom est approximatif et affiche le crédit OpenStreetMap. Par défaut le fournisseur reste désactivé. Le mode simulation exerce l’affichage sans contacter de fournisseur.
+
+Lors de la mutualisation, un lecteur pouvait consulter le cache juste avant la publication du résultat puis constater la fin du propriétaire. Cette fenêtre pouvait produire un faux `busy`. Le lecteur vérifie désormais le cache une dernière fois avant de rendre `busy`. Un test contrôle cet interclassement. Un autre point en cours, une absence de résultat ou l’expiration de l’attente peuvent toujours conduire à `busy`. La cadence, les délais et le verrou de transport restent identiques.
+
+### Dimensions utiles vérifiées à 100 %
+
+Les 120 scénarios Firefox ESR 153.9.0 passent, soit 24 par dimension. Pour chaque taille utile 1920 × 1080, 1440 × 900, 1366 × 768, 1280 × 720 et 901 × 720, `scrollHeight = clientHeight = innerHeight` et `scrollWidth = clientWidth = innerWidth`. Les scénarios croisent trois états météo, quatre états du géocodage et deux états du volet météo. Les contrôles vérifient aussi les cartes, la navigation au clavier, l’attribution, les instructions et le lien JSON.
+
+### Mesure complémentaire sur Titan avec les barres Firefox visibles
+
+Le second banc fixe la taille extérieure et mesure séparément la taille réellement disponible. Aux trois petites tailles extérieures, la surface disponible est inférieure à celle de la matrice principale. Le défilement reste présent. À 811 px de large, la grille passe en disposition mobile.
+
+| Fenêtre extérieure | Surface utile mesurée | Hauteur du document | Scénarios conformes |
+| --- | --- | ---: | ---: |
+| 1920 × 1080 | 1830 × 905 | 905 px | 24/24 |
+| 1440 × 900 | 1350 × 725 | 725 px | 24/24 |
+| 1366 × 768 | 1276 × 593 | 630–647 px | 0/24 |
+| 1280 × 720 | 1190 × 545 | 611–627 px | 0/24 |
+| 901 × 720 | 811 × 545 | 984–1214 px | 0/24 |
+
+À 1190 × 545, la carte de 218 px, les marges de 48 px, les trois écarts de 12 px et l’en-tête d’environ 44 px laissent 199 px pour la rangée lieu/date/calendrier et les deux rangées Soleil/événement. Le scénario d’erreur requiert déjà 145 + 59 + 59 = 263 px pour ces rangées, même hors nom long. Cette mesure explique l’écart résiduel avec les contraintes conservées.
+
+Les deux matrices complètes et les captures de la fenêtre avec ses barres figurent dans `/tmp/astrolover-validation-titan.zip`. Les suites complètes donnent 172 tests Python, 200 sous-tests et 26 tests JavaScript réussis. `git diff --check` passe.
+
+Le viseur et la sélection du centre par Entrée ont été retirés. La sélection et le géocodage automatique sont déclenchés au clic, tandis que Leaflet conserve ses commandes natives de déplacement et de zoom. Le banc Firefox sélectionne désormais le point par un clic.
+
+## Horaires lunaires civils et retrait de MET Norway Sunrise
+
+Les 27 réponses Sunrise exploitables du cache local ont été lues sans écriture ni accès réseau. Elles couvrent des points de la région de Genève du 12 au 15 décembre 2026, avec des offsets de requête UTC+0 et UTC+1. Astronomy Engine 2.1.19 a été exécuté aux coordonnées du cache, sur les intervalles exacts des réponses et sur des instants UTC comparables. Les 27 levers et les 27 couchers ont chacun un correspondant local.
+
+| Comparaison absolue | Médiane | Maximum |
+| --- | ---: | ---: |
+| Lever | 32,88 s | 66,23 s |
+| Coucher | 21,81 s | 46,44 s |
+| Angle de phase au début de l’intervalle MET | 0,0083° | 0,0158° |
+
+Une comparaison de la phase avec le calcul à midi local produisait environ 5° d’écart, car les deux valeurs ne se référaient pas au même instant. Les résultats concordent au début de l’intervalle MET. Les entrées normalisées du cache ne contenaient aucune fraction éclairée MET directement comparable. Le bulletin utilise désormais la phase et la fraction éclairée calculées à midi local.
+
+Les contrôles locaux supplémentaires ont couvert Genève, Sydney, Tromsø, Longyearbyen, Katmandou, Kiritimati et UTC. Ils incluent les journées de 23 h et 25 h en Europe/Zurich, UTC+05:45, UTC+14, un jour polaire avec des événements lunaires, une nuit polaire sans franchissement et un jour civil sans lever à Genève. Le cache ne contenait aucun cas MET aux hautes latitudes ou durant une transition d’heure. Ces cas valident donc le calcul local et ses bornes, avec une comparaison entre fournisseurs limitée au corpus genevois.
+
+Sur 42 cas locaux, lever, coucher, phase et fraction éclairée ont coûté **4,32 ms CPU et 4,33 ms écoulées en médiane**, **5,08 ms au 95e percentile** pour les deux et environ **5,32 ms au maximum**. Mesures sur Titan, calculs seuls, sans transport ni sérialisation HTTP. Les couples de coordonnées et de dates sont distincts. Le cache du calcul de phase peut être partagé entre lieux d’un même fuseau et d’une même date.
+
+L’API publie `moon.window`, `moonrise_status` et `moonset_status`. Les heures correspondent désormais à la journée civile même lorsque le Soleil est levé. À Genève le 12 décembre, le calcul donne 10 h 53 min 56 s et 19 h 47 min 05 s, affichées à la minute. Quatre bulletins simulés identiques avant et après migration ont produit des JSON identiques hors bloc `moon`, y compris les horaires solaires, les scores horaires et les recommandations. L’objectif de recherche a aussi été vérifié par la suite existante.
+
+Le client Sunrise et la gestion de ses entrées et verrous dédiés ont été retirés du code. Les anciennes tables d’archives sont ignorées et restent sur le disque de test. Compact conserve son fichier, ses entrées, son admission, ses suspensions, ses validations HTTP et ses verrous. Aucun changement de CSS. Validation hors ligne avec transport Python bloqué, **163 tests Python**, **193 sous-tests** et **27 tests JavaScript** réussis. Les tests propres à Sunrise ont été retirés, tandis que les contrôles de protection applicables à Compact ont été conservés ou adaptés.
+
+## Sauvegarde de la version stable — 12 décembre 2026
+
+La version validée sur Titan regroupe la grille responsive, la sélection cartographique au clic, le géocodage volontaire sous configuration et les horaires lunaires civils calculés avec Astronomy Engine. Le banc responsive headless a terminé ses 552 contrôles hors ligne. Le banc avec interface Firefox a été interrompu avant la fin. L’affichage de la version stable a ensuite été validé manuellement par l’utilisateur.
+
+GitLab conserve l’arborescence TP3 et le miroir GitHub reprend exactement l’arbre `Partie-2` à la racine. Les commits de sauvegarde portent `[skip render]`. Les branches du 12 décembre existantes restent aux références historiques. La référence de tests de cette version est de 163 tests Python, 193 sous-tests et 27 tests JavaScript.

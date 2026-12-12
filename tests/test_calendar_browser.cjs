@@ -9,7 +9,7 @@ const script = source.slice(0, startup) + `
   if (!globalThis.useRealObservation) loadObservation = () => globalThis.observation();
   renderObservation = data => globalThis.rendered.push(data.marker);
   globalThis.app = { selectDate, changeWeek, loadWeekEvents, updateTimezone,
-    loadObservation, utcMidnight, searchBestLocation, renderChart };
+    loadObservation, utcMidnight, searchBestLocation, renderChart, formatLunarEvent };
 })();`;
 const later = () => {
   let resolve, reject;
@@ -262,4 +262,13 @@ test("Open-Meteo chart shows the native half-hour label and only known precipita
   assert.match(first.children[1].textContent, /02:30/);
   assert.doesNotMatch(second.children[0].title, /Précipitations/);
   assert.equal(first.style.flexGrow, "1");
+});
+
+
+test("lunar times distinguish a crossing, a civil day without one, and a failed calculation", () => {
+  const ui = browser();
+  ui.app.updateTimezone("Europe/Zurich", { adjustDate: false });
+  assert.equal(ui.app.formatLunarEvent(["2026-12-12T09:53:56Z"], "available"), "10:53");
+  assert.equal(ui.app.formatLunarEvent([], "no_event"), "Aucun pendant cette journée");
+  assert.equal(ui.app.formatLunarEvent([], "unavailable"), "Calcul indisponible");
 });

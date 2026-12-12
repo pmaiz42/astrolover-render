@@ -57,9 +57,6 @@ def _build(
         return {
             "sunset": first_sunset if day == night_date else [],
             "sunrise": next_sunrise if day == night_date + timedelta(days=1) else [],
-            "moonrise": [],
-            "moonset": [],
-            "moon_phase": 0.5,
             "solarnoon_visible": visible[0],
             "solarmidnight_visible": visible[1],
         }
@@ -75,7 +72,8 @@ def _build(
 
 class GlobalObservationTests(TestCase):
     def test_moon_angle_below_one_degree_is_a_new_moon(self):
-        result = _build(date(2026, 12, 11), "Europe/Zurich", None, None)
+        with patch("astrolover.lunar_observation.local_moon_phase", return_value=(0.5, 0.001)):
+            result = _build(date(2026, 12, 11), "Europe/Zurich", None, None)
 
         self.assertEqual(result["moon"]["phase_value"], 0.5)
         self.assertEqual(result["moon"]["phase_unit"], "degrees")

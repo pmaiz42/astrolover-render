@@ -12,37 +12,39 @@
   <body>
     <main class="layout">
       <div class="content-card">
-        <aside class="panel" aria-labelledby="app-title">
-          <div class="panel-intro">
-            <header class="brand">
-              <div class="brand-mark" aria-hidden="true">✦</div>
-              <div>
-                <p class="eyebrow">Votre prochaine nuit claire</p>
-                <h1 id="app-title">AstroLover</h1>
-              </div>
-            </header>
-
-            <p class="intro">Choisissez un point sur la carte et une date dans le calendrier pour explorer les conditions d’observation.</p>
+        <header class="panel-intro">
+          <div class="brand">
+            <div class="brand-mark" aria-hidden="true">✦</div>
+            <h1 id="app-title">AstroLover</h1>
           </div>
+          <div class="intro">
+            <p>Choisissez un point sur la carte et une date dans le calendrier pour explorer les conditions d’observation.</p>
+          </div>
+          {% if geocode_enabled %}
+          <p class="geocode-privacy">Nominatim reçoit le point choisi. Sélectionnez des lieux publics et évitez les coordonnées personnelles ou confidentielles.</p>
+          {% endif %}
+        </header>
 
-          <section class="selection" aria-label="Lieu sélectionné">
-            <div class="place-row">
-              <div>
-                <span class="eyebrow">Lieu choisi</span>
-                <strong id="place-name">Genève · Suisse</strong>
-                <small id="coordinates">46.2044, 6.1432</small>
-                <small id="place-source" class="attribution">Coordonnées sélectionnées manuellement · OpenStreetMap/Nominatim si activé</small>
+        <aside class="panel" aria-label="Observation">
+          <div class="selection">
+            <section class="selection-card" aria-labelledby="place-title" aria-live="polite">
+              <div class="place-heading">
+                <h2 id="place-title" class="eyebrow">Lieu choisi</h2>
+                <small id="place-status"></small>
               </div>
-            </div>
-            <form id="coordinate-form" class="coordinate-form" novalidate>
-              <label for="latitude-input">Latitude</label>
-              <input id="latitude-input" name="latitude" inputmode="decimal" type="number" step="any" min="-90" max="90" value="46.2044">
-              <label for="longitude-input">Longitude</label>
-              <input id="longitude-input" name="longitude" inputmode="decimal" type="number" step="any" min="-180" max="180" value="6.1432">
-              <button type="submit">Appliquer</button>
-              <p id="coordinate-status" class="status" role="status" aria-live="polite"></p>
-            </form>
-          </section>
+              <strong id="place-name">Genève · Suisse</strong>
+              <small id="place-administration"></small>
+              <div class="place-credits">
+                <small id="coordinates">46.2044, 6.1432</small>
+                <a id="place-source" class="attribution" href="https://www.openstreetmap.org/copyright" hidden>© OpenStreetMap</a>
+              </div>
+            </section>
+            <section class="selection-card" aria-labelledby="date-title" aria-live="polite">
+              <h2 id="date-title" class="eyebrow">Date choisie</h2>
+              <time id="selected-date"></time>
+              <small id="selected-zone"></small>
+            </section>
+          </div>
 
           <section class="recommendation-section" aria-live="polite">
             <div class="recommendation-summary">
@@ -56,9 +58,12 @@
                 <h3 id="search-heading">Rechercher un meilleur endroit</h3>
                 <output id="search-radius-value" for="search-radius">5 km</output>
               </div>
-              <input id="search-radius" type="range" min="1" max="50" step="1" value="5" aria-label="Rayon de recherche">
-              <div class="search-range-labels" aria-hidden="true"><span>1 km</span><span>50 km</span></div>
-              <button id="search-button" class="search-button" type="button" aria-busy="false">Trouver un meilleur endroit</button>
+              <div class="search-controls">
+                <span aria-hidden="true">1 km</span>
+                <input id="search-radius" type="range" min="1" max="50" step="1" value="5" aria-label="Rayon de recherche">
+                <span aria-hidden="true">50 km</span>
+                <button id="search-button" class="search-button" type="button" aria-busy="false">Trouver un meilleur endroit</button>
+              </div>
               <div class="search-feedback">
                 <p id="search-status" class="search-status" role="status" aria-live="polite"></p>
                 <button id="return-location" class="return-location" type="button" hidden>Retour au lieu initial</button>
@@ -81,7 +86,7 @@
 
             <section class="moon-section">
               <div><span class="moon-icon" aria-hidden="true"></span><div><p class="eyebrow">Lune</p><strong id="moon-phase">—</strong></div></div>
-              <p id="moon-events" class="supporting">Lever et coucher : —</p>
+              <p id="moon-events" class="supporting">Calcul des horaires lunaires…</p>
             </section>
 
             <footer class="panel-footer">
@@ -91,27 +96,27 @@
           </div>
         </aside>
         <section class="content-space" aria-label="Calendrier astronomique">
-          <div class="calendar-block">
-            <h2 id="event-summary-date" class="event-summary-date"></h2>
-            <div class="calendar">
-              <header class="calendar-header">
-                <button id="week-previous" class="week-button" type="button" aria-label="Semaine précédente">‹</button>
-                <h2 id="week-label" aria-live="polite"></h2>
-                <button id="week-next" class="week-button" type="button" aria-label="Semaine suivante">›</button>
-                <button id="today-button" class="today-button" type="button">Aujourd’hui</button>
-              </header>
-              <p id="calendar-status" class="calendar-status" aria-live="polite"></p>
-              <p id="calendar-attribution" class="calendar-attribution"></p>
-              <div id="calendar-days" class="calendar-days" data-localized-names="{{ localized_event_names | default([]) | tojson | forceescape }}" data-localized-planets="{{ localized_planet_names | default([]) | tojson | forceescape }}" aria-label="Jours de la semaine"></div>
-            </div>
+          <div class="calendar">
+            <h2 id="event-summary-date">Événements astronomiques</h2>
+            <header class="calendar-header">
+              <button id="week-previous" class="week-button" type="button" aria-label="Semaine précédente">‹</button>
+              <h2 id="week-label" aria-live="polite"></h2>
+              <button id="week-next" class="week-button" type="button" aria-label="Semaine suivante">›</button>
+              <button id="today-button" class="today-button" type="button">Aujourd’hui</button>
+            </header>
+            <p id="calendar-status" class="calendar-status" aria-live="polite"></p>
+            <p id="calendar-attribution" class="calendar-attribution"></p>
+            <div id="calendar-days" class="calendar-days" data-localized-names="{{ localized_event_names | default([]) | tojson | forceescape }}" data-localized-planets="{{ localized_planet_names | default([]) | tojson | forceescape }}" aria-label="Jours de la semaine"></div>
           </div>
-          <section class="sun-times" aria-label="Horaires du Soleil">
-            <div><span>☼</span><small>Coucher du Soleil</small><strong id="sunset">—</strong></div>
-            <div><span>↗</span><small>Lever du Soleil</small><strong id="sunrise">—</strong></div>
-          </section>
-          <section id="event-summary" class="event-summary" aria-labelledby="event-summary-date" aria-live="polite"></section>
+          <div class="sky-overview">
+            <section class="sun-times" aria-label="Horaires du Soleil">
+              <div><span>☼</span><small>Coucher du Soleil</small><strong id="sunset">—</strong></div>
+              <div><span>↗</span><small>Lever du Soleil</small><strong id="sunrise">—</strong></div>
+            </section>
+            <section id="event-summary" class="event-summary" tabindex="0" aria-labelledby="event-summary-date" aria-live="polite"></section>
+          </div>
           <section class="map-area" aria-label="Carte du monde">
-            <div id="map" data-tile-url="{{ map_tile_url }}" data-map-attribution="{{ map_attribution|default('')|e }}" data-geocode-enabled="{{ 'true' if geocode_enabled else 'false' }}"></div>
+            <div id="map" role="region" aria-label="Sélection sur la carte" data-tile-url="{{ map_tile_url }}" data-map-attribution="{{ map_attribution|default('')|e }}" data-geocode-enabled="{{ 'true' if geocode_enabled else 'false' }}"></div>
           </section>
         </section>
       </div>

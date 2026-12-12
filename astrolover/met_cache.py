@@ -1,4 +1,4 @@
-"""Shared, bounded cache and traffic controls dedicated to MET Norway."""
+"""Bounded cache and traffic controls for MET Norway Compact."""
 
 import hashlib
 import json
@@ -12,9 +12,9 @@ from tempfile import gettempdir
 from time import monotonic, sleep, time
 
 
-class MetCache:
-    table = "moon_cache"
-    lock_suffix = ".locks"
+class MetForecastCache:
+    table = "forecast_cache"
+    lock_suffix = ".forecast-locks"
 
     def __init__(self, path, *, clock=time, wait=sleep):
         self.path = Path(path)
@@ -25,30 +25,24 @@ class MetCache:
             pass
         self.clock = clock
         self.wait = wait
-        self.capacity = max(1, int(os.getenv("MET_NORWAY_CACHE_CAPACITY", "512")))
+        self.capacity = 128
         self.locks = self.path.with_suffix(self.path.suffix + self.lock_suffix)
         self.locks.mkdir(exist_ok=True)
         with closing(self.connect()) as db, db:
             db.execute(
                 f"CREATE TABLE IF NOT EXISTS {self.table} (key TEXT PRIMARY KEY, fetched REAL, expires REAL, value TEXT)"
             )
+            # Existing Compact pauses and admission use these legacy table names.
             db.execute(
                 "CREATE TABLE IF NOT EXISTS moon_pause (key TEXT PRIMARY KEY, until REAL, reason TEXT)"
             )
-            db.execute("CREATE TABLE IF NOT EXISTS moon_freshness (key TEXT PRIMARY KEY, until REAL)")
+            db.execute("CREATE TABLE IF NOT EXISTS forecast_gate (key TEXT PRIMARY KEY, until REAL)")
             db.execute(
                 "CREATE TABLE IF NOT EXISTS moon_gate (id INTEGER PRIMARY KEY, next REAL)"
             )
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=3)
-
-    @contextmanager
-    def flight(self, key):
-        bucket = hashlib.sha256(key.encode()).digest()[0] % 64
-        with (self.locks / str(bucket)).open("a") as lock:
-            flock(lock, LOCK_EX)
-            yield
 
     def get(self, key):
         with closing(self.connect()) as db:
@@ -79,7 +73,6 @@ class MetCache:
             )""",
                 (self.capacity,),
             )
-            db.execute("DELETE FROM moon_freshness WHERE until <= ?", (now,))
 
     def drop(self, key):
         with closing(self.connect()) as db, db:
@@ -108,18 +101,6 @@ class MetCache:
                 (self.capacity,),
             )
 
-    def remember_gate(self, key, until):
-        with closing(self.connect()) as db, db:
-            db.execute(
-                "INSERT INTO moon_freshness(key,until) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET until=MAX(moon_freshness.until, excluded.until)",
-                (key, until),
-            )
-
-    def gated_until(self, key):
-        with closing(self.connect()) as db:
-            row = db.execute("SELECT until FROM moon_freshness WHERE key=? AND until>?", (key, self.clock())).fetchone()
-        return row[0] if row else None
-
     def admit(self, key):
         """Reserve spaced sends across workers on this host, bounded to a short wait."""
         stop = self.clock() + 2
@@ -143,23 +124,6 @@ class MetCache:
             if next_turn > stop:
                 return next_turn, "local_limit"
             self.wait(max(0, next_turn - self.clock()))
-
-
-@lru_cache(maxsize=1)
-def met_cache():
-    path = Path(gettempdir()) / f"astrolover-met-{os.getuid()}.sqlite3"
-    return MetCache(os.getenv("MET_NORWAY_CACHE_DB", str(path)))
-
-
-class MetForecastCache(MetCache):
-    table = "forecast_cache"
-    lock_suffix = ".forecast-locks"
-
-    def __init__(self, path, **kwargs):
-        super().__init__(path, **kwargs)
-        self.capacity = 128
-        with closing(self.connect()) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS forecast_gate (key TEXT PRIMARY KEY, until REAL)")
 
     @contextmanager
     def weather_flight(self, key):
@@ -200,3 +164,8 @@ class MetForecastCache(MetCache):
 @lru_cache(maxsize=4)
 def forecast_cache(path):
     return MetForecastCache(path)
+
+
+def met_cache():
+    path = Path(gettempdir()) / f"astrolover-met-{os.getuid()}.sqlite3"
+    return forecast_cache(os.getenv("MET_NORWAY_CACHE_DB", str(path)))

@@ -94,15 +94,18 @@ def _crossings(body, direction, latitude, longitude, start, end):
 
 
 def local_moon_events(latitude, longitude, start, end):
-    return {
-        name: _crossings(
-            astronomy.Body.Moon, direction, latitude, longitude, start, end
-        )
-        for name, direction in (
-            ("moonrise", astronomy.Direction.Rise),
-            ("moonset", astronomy.Direction.Set),
-        )
-    }
+    events = {}
+    for name, direction in (
+        ("moonrise", astronomy.Direction.Rise),
+        ("moonset", astronomy.Direction.Set),
+    ):
+        try:
+            events[name] = _crossings(
+                astronomy.Body.Moon, direction, latitude, longitude, start, end
+            )
+        except (ValueError, OverflowError, ArithmeticError):
+            events[name] = None
+    return events
 
 
 @lru_cache(maxsize=256)

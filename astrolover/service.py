@@ -22,7 +22,6 @@ from astrolover.providers.met_locationforecast import (
     ForecastUnavailable,
     fetch_locationforecast,
 )
-from astrolover.providers.met_norway import fetch_moon_day
 from astrolover.providers.open_meteo import (
     Forecast,
     OpenMeteoInvalidResponse,
@@ -50,12 +49,6 @@ LOCAL_ASTRONOMY_ATTRIBUTION = {
     "name": "Astronomy Engine (calcul local)",
     "url": "https://github.com/cosinekitty/astronomy",
     "license": "https://github.com/cosinekitty/astronomy/blob/master/LICENSE.md",
-    "adapted": True,
-}
-MET_SUNRISE_ATTRIBUTION = {
-    "name": "MET Norway Sunrise",
-    "url": "https://api.met.no/weatherapi/sunrise/3.0/documentation",
-    "license": "https://docs.api.met.no/doc/License.html",
     "adapted": True,
 }
 
@@ -472,39 +465,7 @@ def build_observation(
             recommendation_hours, clear_sky_threshold, minimum_hours, night_end=sunrise
         )
 
-    if astronomy_provider is None:
-        moon = lunar_observation(
-            latitude,
-            longitude,
-            night_date,
-            local_timezone,
-            sunset,
-            sunrise,
-            night_status == "polar_day",
-            fetch_moon_day,
-        )
-    else:
-        moon_events = {
-            "moonrise": [],
-            "moonset": [],
-        }
-        for day_data in (first_day, second_day):
-            for name, night_events in moon_events.items():
-                for value in day_data.get(name, []):
-                    try:
-                        event_time = parse_local_event(value, local_timezone)
-                    except ValueError:
-                        continue
-                    if (
-                        sunset is not None
-                        and sunrise is not None
-                        and sunset.astimezone(UTC)
-                        <= event_time.astimezone(UTC)
-                        < sunrise.astimezone(UTC)
-                    ):
-                        night_events.append(event_time.isoformat())
-        phase = first_day.get("moon_phase")
-        moon = {"phase_value": phase, **moon_events}
+    moon = lunar_observation(latitude, longitude, night_date, local_timezone)
     phase_name = _phase_description(moon["phase_value"])
     coverage_complete = bool(hourly) and all(
         item["cloud_cover"] is not None for item in hourly
@@ -539,7 +500,7 @@ def build_observation(
             "phase_unit": "degrees",
             "phase": phase_name,
             "icon": MOON_ICONS.get(phase_name),
-            "attribution": MET_SUNRISE_ATTRIBUTION if moon.get("source") in {"met_norway", "mixed"} else (LOCAL_ASTRONOMY_ATTRIBUTION if moon.get("source") == "local" else None),
+            "attribution": LOCAL_ASTRONOMY_ATTRIBUTION if moon.get("source") == "local" else None,
         },
         "forecast": {
             "source": "open_meteo" if weather_available else None,

@@ -138,7 +138,27 @@ def _request(cache, url, provider, params, user_agent):
     name, locality, country = _place_name(payload)
     if not any((name, locality, country)):
         raise GeocodeUnavailable("invalid_response")
-    return {"name": name, "locality": locality, "country": country, "source": "OpenStreetMap"}, False
+    display_name = payload.get("display_name")
+    raw_address = payload.get("address")
+    address = raw_address if isinstance(raw_address, dict) else {}
+    fields = (
+        "house_number", "road", "pedestrian", "path", "cycleway", "street",
+        "postcode", "city", "town", "municipality", "village", "hamlet",
+        "state", "region", "province", "department", "county", "country",
+    )
+    details = {
+        field: address[field].strip()
+        for field in fields
+        if isinstance(address.get(field), str) and address[field].strip()
+    }
+    return {
+        "address": details,
+        "name": name,
+        "display_name": display_name.strip() if isinstance(display_name, str) else None,
+        "locality": locality,
+        "country": country,
+        "source": "OpenStreetMap",
+    }, False
 
 
 def nominatim_enabled() -> bool:

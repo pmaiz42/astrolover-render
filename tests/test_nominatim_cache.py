@@ -160,6 +160,13 @@ class NominatimCacheTests(TestCase):
                         nominatim.reverse_geocode(*GENEVA)
         send.assert_not_called()
 
+    def test_shared_result_published_between_cache_and_owner_reads(self):
+        result = {"name": "Genève"}
+        with patch.object(self.cache, "lookup", side_effect=[None, None, result]), patch.object(
+            self.cache, "active_key", side_effect=["same-key", None]
+        ):
+            self.assertEqual(self.cache.await_shared("same-key"), result)
+
     def test_identical_threads_share_one_flight(self):
         cache = GeocodeCache(self.directory.name)
         barrier = Barrier(6)
