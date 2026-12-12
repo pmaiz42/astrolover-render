@@ -29,11 +29,19 @@
             <div class="place-row">
               <div>
                 <span class="eyebrow">Lieu choisi</span>
-                <strong id="place-name">Recherche du lieu…</strong>
+                <strong id="place-name">Genève · Suisse</strong>
                 <small id="coordinates">46.2044, 6.1432</small>
+                <small id="place-source" class="attribution">Coordonnées sélectionnées manuellement · OpenStreetMap/Nominatim si activé</small>
               </div>
-              <button id="locate-button" class="icon-button" type="button" title="Utiliser ma position" aria-label="Utiliser ma position">◎</button>
             </div>
+            <form id="coordinate-form" class="coordinate-form" novalidate>
+              <label for="latitude-input">Latitude</label>
+              <input id="latitude-input" name="latitude" inputmode="decimal" type="number" step="any" min="-90" max="90" value="46.2044">
+              <label for="longitude-input">Longitude</label>
+              <input id="longitude-input" name="longitude" inputmode="decimal" type="number" step="any" min="-180" max="180" value="6.1432">
+              <button type="submit">Appliquer</button>
+              <p id="coordinate-status" class="status" role="status" aria-live="polite"></p>
+            </form>
           </section>
 
           <section class="recommendation-section" aria-live="polite">
@@ -65,7 +73,7 @@
                 <span class="forecast-chevron" aria-hidden="true">⌄</span>
               </summary>
               <p class="supporting">Ciel dégagé prévu par heure, en pourcentage.</p>
-              <div id="chart" class="chart" role="img" aria-label="Prévisions horaires de ciel dégagé">
+              <div id="chart" class="chart" role="list" aria-label="Prévisions horaires de ciel dégagé">
                 <p class="empty-state">Choisissez un lieu pour charger les prévisions.</p>
               </div>
               <p id="coverage" class="status" aria-live="polite"></p>
@@ -93,7 +101,8 @@
                 <button id="today-button" class="today-button" type="button">Aujourd’hui</button>
               </header>
               <p id="calendar-status" class="calendar-status" aria-live="polite"></p>
-              <div id="calendar-days" class="calendar-days" data-localized-names="{{ localized_event_names | default([]) | tojson | forceescape }}" data-localized-planets="{{ localized_planet_names | default([]) | tojson | forceescape }}" role="grid" aria-label="Jours de la semaine"></div>
+              <p id="calendar-attribution" class="calendar-attribution"></p>
+              <div id="calendar-days" class="calendar-days" data-localized-names="{{ localized_event_names | default([]) | tojson | forceescape }}" data-localized-planets="{{ localized_planet_names | default([]) | tojson | forceescape }}" aria-label="Jours de la semaine"></div>
             </div>
           </div>
           <section class="sun-times" aria-label="Horaires du Soleil">
@@ -102,7 +111,7 @@
           </section>
           <section id="event-summary" class="event-summary" aria-labelledby="event-summary-date" aria-live="polite"></section>
           <section class="map-area" aria-label="Carte du monde">
-            <div id="map" data-tile-url="{{ map_tile_url }}"></div>
+            <div id="map" data-tile-url="{{ map_tile_url }}" data-map-attribution="{{ map_attribution|default('')|e }}" data-geocode-enabled="{{ 'true' if geocode_enabled else 'false' }}"></div>
           </section>
         </section>
       </div>

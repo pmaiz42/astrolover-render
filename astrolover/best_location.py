@@ -36,7 +36,7 @@ from astrolover.scoring import (
     quality_coverage_complete,
     quality_intervals,
 )
-from astrolover.service import forecast_night, hourly_instants, recommend_window
+from astrolover.service import hourly_instants, recommend_window, resolved_forecast_night
 
 MAX_SEARCH_RADIUS_KM = 50
 MIN_SEARCH_RADIUS_KM = 1
@@ -63,12 +63,11 @@ def generate_candidates(latitude, longitude, radius_km):
     return (origin, *points)
 
 
-def _evaluate(point, forecast, date, threshold, minimum, stats=None):
+def _evaluate(point, forecast, night, threshold, minimum, stats=None):
     zone = ZoneInfo(forecast.timezone)
-    status, start, end = forecast_night(forecast, date, zone)
-    available = status == "polar_day"
+    start, end = night
+    complete = False
     recommendation = None
-    complete = status == "polar_day" or not forecast.enriched
     if start is not None and end is not None:
         if forecast.enriched:
             intervals = quality_intervals(
@@ -78,7 +77,6 @@ def _evaluate(point, forecast, date, threshold, minimum, stats=None):
                 *point.coordinates,
                 stats=stats,
             )
-            available = any(hour["quality"] is not None for hour in intervals)
             complete = quality_coverage_complete(
                 intervals, start.astimezone(timezone.utc), end.astimezone(timezone.utc)
             )
@@ -94,7 +92,7 @@ def _evaluate(point, forecast, date, threshold, minimum, stats=None):
                 }
                 for instant in hourly_instants(start, end, zone)
             ]
-            available = any(hour["clear_sky"] is not None for hour in hours)
+            complete = bool(hours) and all(hour["clear_sky"] is not None for hour in hours)
             recommendation = recommend_window(hours, threshold, minimum, night_end=end)
     duration = recommendation["duration_hours"] if recommendation else 0
     mean = recommendation["mean_clear_sky"] if recommendation else 0
@@ -103,7 +101,6 @@ def _evaluate(point, forecast, date, threshold, minimum, stats=None):
         recommendation.get("score_quality_hours", clear_hours) if recommendation else 0
     )
     return {
-        "available": available,
         "complete": complete,
         "recommendation": recommendation,
         "score": score,
@@ -226,6 +223,8 @@ def _compute_search_best_location(
     references = {}
     stop = "budget_exhausted"
     partial = False
+    night = (None, None)
+    origin_status = "unavailable"
 
     def eligible(point):
         if point not in land:
@@ -235,7 +234,7 @@ def _compute_search_best_location(
         return land[point]
 
     def batch(points):
-        nonlocal stop, partial
+        nonlocal stop, partial, night, origin_status
         if not points:
             return True
         if cancelled():
@@ -284,10 +283,25 @@ def _compute_search_best_location(
             if forecast.expires_at is not None:
                 expires_at.append(forecast.expires_at)
                 references[point.coordinates] = forecast.fetched_at
+            if point == origin:
+                origin_status, start, end, _ = resolved_forecast_night(
+                    forecast, selected_date, ZoneInfo(forecast.timezone), *origin.coordinates
+                )
+                if origin_status in {"normal", "polar_night"}:
+                    night = (start.astimezone(timezone.utc), end.astimezone(timezone.utc))
+            analysis_night = night
+            if night[0] is not None and point != origin:
+                candidate_set, candidate_rise = forecast.sunset, forecast.sunrise
+                if candidate_set is not None and candidate_rise is not None and (
+                    candidate_rise.astimezone(timezone.utc) <= night[0]
+                    or candidate_set.astimezone(timezone.utc) >= night[1]
+                ):
+                    # The bulletin would open a different night at this point.
+                    analysis_night = (None, None)
             evaluated[point] = _evaluate(
                 point,
                 forecast,
-                selected_date,
+                analysis_night,
                 clear_sky_threshold,
                 minimum_hours,
                 diagnostics,
@@ -324,12 +338,12 @@ def _compute_search_best_location(
     )
     can_continue = batch(initial)
     refinement_left = refinement_limit
-    while can_continue and refinement_left and len(initial) > 1:
+    while can_continue and night[0] is not None and refinement_left and len(initial) > 1:
         if cancelled():
             stop, partial = "cancelled", True
             break
         measured = {
-            point: result for point, result in evaluated.items() if result["available"]
+            point: result for point, result in evaluated.items() if result["complete"]
         }
         scores = [result["score"] for result in measured.values()]
         if len(scores) >= 4 and max(scores) - min(scores) <= HOMOGENEITY:
@@ -389,7 +403,10 @@ def _compute_search_best_location(
         if stop != "cancelled":
             stop = "provider_error"
     diagnostics["revalidation_seconds"] = monotonic() - before_validation
-    incomplete = sum(not result["complete"] for result in evaluated.values())
+    incomplete = (
+        sum(not result["complete"] for result in evaluated.values())
+        if origin_status != "polar_day" else 0
+    )
     partial = partial or bool(incomplete)
     diagnostics.update(
         incomplete_locations=incomplete,
@@ -413,9 +430,9 @@ def _compute_search_best_location(
             "latitude": origin.latitude,
             "longitude": origin.longitude,
             "score_clear_hours": round(baseline["clear_hours"], 2)
-            if baseline
+            if baseline and baseline["complete"]
             else None,
-            "score_quality_hours": round(baseline["score"], 2) if baseline else None,
+            "score_quality_hours": round(baseline["score"], 2) if baseline and baseline["complete"] else None,
             "recommendation": baseline["recommendation"] if baseline else None,
         },
         "analysis": diagnostics,
@@ -424,6 +441,8 @@ def _compute_search_best_location(
     }
     if stop == "cancelled":
         response.update(status="cancelled", message="Recherche annulée.")
+    elif origin_status == "polar_day":
+        response["message"] = "Aucun créneau nocturne pendant le jour polaire."
     elif not partial and len(initial) == 1:
         response.update(
             status="no_land_candidates",
@@ -431,9 +450,9 @@ def _compute_search_best_location(
         )
     elif (
         baseline is None
-        or not baseline["available"]
+        or not baseline["complete"]
         or not any(
-            point != origin and result["available"]
+            point != origin and result["complete"]
             for point, result in evaluated.items()
         )
     ):
@@ -446,7 +465,7 @@ def _compute_search_best_location(
             (
                 (point, result)
                 for point, result in evaluated.items()
-                if point != origin and result["available"]
+                if point != origin and result["complete"]
             ),
             key=lambda pair: (pair[1]["rank"], -pair[0].distance_km),
         )

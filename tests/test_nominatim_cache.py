@@ -1,6 +1,9 @@
 import multiprocessing
 import os
 import sqlite3
+import os
+os.environ.setdefault("NOMINATIM_AUTO_ENABLED", "1")
+
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from concurrent.futures import ThreadPoolExecutor

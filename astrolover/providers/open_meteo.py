@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import os
 from concurrent.futures import Future
 from contextlib import contextmanager
@@ -19,7 +21,10 @@ import requests
 
 from astrolover.quota_manager import QuotaManager, QuotaUnavailable
 from astrolover.sampling import coordinate_key
-from astrolover.weather_cache import CachedWeather, WeatherCache
+from astrolover.weather_cache import CachedWeather, WeatherCache, daily_boundary_date
+
+LOG = logging.getLogger(__name__)
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
 API_URL = "https://api.open-meteo.com/v1/forecast"
 HOURLY_UNITS = {
@@ -157,6 +162,9 @@ def _request(
         before_send = monotonic()
         try:
             response = _transport(params)
+        except requests.RequestException:
+            LOG.info("open_meteo transport_unavailable")
+            raise
         finally:
             after_send = monotonic()
             headers = response.headers if response is not None else {}
@@ -175,9 +183,19 @@ def _request(
         if response.status_code == 429:
             raise quota.blocked(response)
         if 300 <= response.status_code < 400:
-            raise ValueError("Redirection Open-Meteo inattendue.")
+            raise OpenMeteoInvalidResponse("Redirection Open-Meteo inattendue.")
         response.raise_for_status()
-        return response.json(), granted
+        body = getattr(response, "content", b"")
+        if isinstance(body, (bytes, bytearray)) and len(body) > MAX_RESPONSE_BYTES:
+            raise OpenMeteoInvalidResponse("Réponse Open-Meteo trop volumineuse.")
+        try:
+            return response.json(), granted
+        except ValueError as error:
+            raise OpenMeteoInvalidResponse("JSON Open-Meteo invalide.") from error
+
+
+class OpenMeteoInvalidResponse(ValueError):
+    """An upstream representation is invalid."""
 
 
 @dataclass(frozen=True)
@@ -196,6 +214,7 @@ class Forecast:
     enriched: bool = False
     model: str = "best_match"
     hourly_units: tuple[tuple[str, str], ...] = ()
+    utc_offset_seconds: int | None = None
 
 
 def fetch_hourly_cloud_cover(
@@ -315,17 +334,23 @@ def _parse_multi_forecast(
             fields[name] = values
 
     local_timezone = ZoneInfo(timezone_name)
-    next_day = selected_date + timedelta(days=1)
+    # A candidate may sit on the other side of the date line. Keep the
+    # UTC window wide enough for the origin's civil day and following
+    # night, including the trailing precipitation sample. The raw cache
+    # still retains the full response for subsequent dates.
+    midnight_utc = datetime.combine(selected_date, datetime.min.time(), timezone.utc)
+    lower = (midnight_utc - timedelta(days=1)).timestamp()
+    upper = (midnight_utc + timedelta(days=3)).timestamp()
     hours = []
     is_day = []
     try:
         for index, timestamp in enumerate(times):
-            instant = datetime.fromtimestamp(float(timestamp), timezone.utc)
-            if instant.astimezone(local_timezone).date() not in (
-                selected_date,
-                next_day,
-            ):
+            seconds = float(timestamp)
+            if not isfinite(seconds):
+                raise ValueError("Horodatage horaire non fini.")
+            if not lower <= seconds < upper:
                 continue
+            instant = datetime.fromtimestamp(seconds, timezone.utc)
             hour = {
                 "time": instant,
                 **{
@@ -380,6 +405,7 @@ def _parse_multi_forecast(
         expires_at=expires,
         stale=stale,
         enriched=True,
+        utc_offset_seconds=payload.get("utc_offset_seconds"),
         model=str(payload.get("model") or "best_match"),
         hourly_units=tuple(
             (name, units.get(name, unit)) for name, unit in HOURLY_UNITS.items()
@@ -391,13 +417,7 @@ def _daily_dates(payload, zone):
     dates = []
     for value in payload["daily"]["time"]:
         try:
-            dates.append(
-                date.fromisoformat(value)
-                if isinstance(value, str)
-                else datetime.fromtimestamp(float(value), timezone.utc)
-                .astimezone(zone)
-                .date()
-            )
+            dates.append(daily_boundary_date(value, payload, zone))
         except (OverflowError, TypeError, ValueError) as error:
             raise ValueError("Open-Meteo a renvoyé un jour invalide.") from error
     return dates
@@ -426,6 +446,12 @@ def _forecast(item: CachedWeather, day, cache):
         expires=expires,
         stale=expires <= cache.clock(),
     )
+
+
+def cached_bulletin_forecast(coordinates, day):
+    cache, _ = stores()
+    item = cache.get(coordinates, day, stale=True)
+    return _forecast(item, day, cache) if item else None
 
 
 def cached_coordinates(day, latitude, radius, *, stats=None):
@@ -540,6 +566,9 @@ def fetch_hourly_cloud_cover_many(
         stats["cache_hits"] += len(available)
         stats["shared_locations"] += len(waiting) - len(owned)
 
+    if available and not search:
+        LOG.debug("open_meteo cache=fresh locations=%s", len(available))
+
     if owned:
         points = [key[:2] for key in owned]
         try:
@@ -563,7 +592,7 @@ def fetch_hourly_cloud_cover_many(
             )
             payloads = result if isinstance(result, list) else [result]
             if len(payloads) != granted:
-                raise ValueError("Nombre de réponses Open-Meteo incohérent.")
+                raise OpenMeteoInvalidResponse("Nombre de réponses Open-Meteo incohérent.")
             valid = []
             for key, future, payload in zip(owned, owned.values(), payloads):
                 try:
@@ -581,7 +610,7 @@ def fetch_hourly_cloud_cover_many(
                         last += timedelta(days=1)
                     valid.append((key[:2], payload, last, future))
                 except (TypeError, ValueError) as error:
-                    future.set_exception(error)
+                    future.set_exception(OpenMeteoInvalidResponse(str(error)))
             before_write = monotonic()
             stamps = {}
             for last in {entry[2] for entry in valid}:
@@ -639,7 +668,7 @@ def fetch_hourly_cloud_cover_many(
                 ):
                     uncovered.append(coord)
                     continue
-                raise ValueError("Couverture du lot partagé insuffisante.")
+                raise OpenMeteoInvalidResponse("Couverture du lot partagé insuffisante.")
             available[coord] = item
         except (QuotaUnavailable, requests.RequestException, ValueError) as error:
             if not search and isinstance(

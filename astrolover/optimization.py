@@ -1,13 +1,17 @@
 """Local Matérn-3/2 Gaussian process and spatially diverse UCB suggestions."""
 
 import os
-from math import sqrt
+from math import isfinite, sqrt
 
 import numpy as np
 
 UCB_KAPPA = float(os.getenv("ASTRO_UCB_KAPPA", "1.5"))
 MIN_GAIN = float(os.getenv("ASTRO_MIN_GAIN_HOURS", "0.05"))
 HOMOGENEITY = float(os.getenv("ASTRO_HOMOGENEITY_HOURS", "0.05"))
+
+
+if not all(isfinite(value) and value >= 0 for value in (UCB_KAPPA, MIN_GAIN, HOMOGENEITY)):
+    raise ValueError("Paramètres d’optimisation astronomique invalides.")
 
 
 def _matern(left, right, scale):

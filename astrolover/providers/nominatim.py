@@ -141,7 +141,13 @@ def _request(cache, url, provider, params, user_agent):
     return {"name": name, "locality": locality, "country": country, "source": "OpenStreetMap"}, False
 
 
+def nominatim_enabled() -> bool:
+    return os.getenv("NOMINATIM_AUTO_ENABLED", "0").strip().lower() in {"1", "true", "yes"}
+
+
 def reverse_geocode(latitude: float, longitude: float) -> dict[str, Any]:
+    if not nominatim_enabled():
+        raise GeocodeUnavailable("disabled")
     url = os.getenv("NOMINATIM_URL", API_URL).strip()
     if not url:
         raise GeocodeUnavailable("disabled")

@@ -2,10 +2,14 @@
 
 import os
 from dataclasses import dataclass
-from math import asin, atan2, ceil, cos, degrees, hypot, pi, radians, sin, sqrt
+from math import asin, atan2, ceil, cos, degrees, hypot, isfinite, pi, radians, sin, sqrt
 
 EARTH_RADIUS_KM = 6371.0088
 MINIMUM_SPACING = float(os.getenv("ASTRO_SAMPLE_MIN_KM", "2"))
+
+
+if not isfinite(MINIMUM_SPACING) or MINIMUM_SPACING <= 0:
+    raise ValueError("ASTRO_SAMPLE_MIN_KM doit être fini et strictement positif.")
 
 
 @dataclass(frozen=True)

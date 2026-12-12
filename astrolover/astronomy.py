@@ -148,16 +148,30 @@ def local_solar_night(latitude, longitude, day: date, zone):
         )
         if rises:
             return "normal", sunset.astimezone(zone), rises[0].astimezone(zone)
-        return "unavailable", None, None
+        return "unavailable", sunset.astimezone(zone), None
     rises_today = _crossings(
         astronomy.Body.Sun, astronomy.Direction.Rise, latitude, longitude, start, end
     )
     sets_today = _crossings(
         astronomy.Body.Sun, astronomy.Direction.Set, latitude, longitude, start, end
     )
-    if rises_today or sets_today or noon >= end:
-        return "unavailable", None, None
-    altitude = sky_geometry(start + (end - start) / 2, latitude, longitude, 0)[0]
-    if altitude > -0.8333:
+    if rises_today or sets_today:
+        return (
+            "unavailable",
+            sets_today[0].astimezone(zone) if sets_today else None,
+            rises_today[0].astimezone(zone) if rises_today else None,
+        )
+    midnight = astronomy.SearchHourAngle(
+        astronomy.Body.Sun, observer, 12, _engine_time(start)
+    ).time.Utc().replace(tzinfo=UTC)
+    # Check both solar culminations, plus the civil boundaries. Transition
+    # days with contradictory signs are left unclassified.
+    altitudes = [
+        sky_geometry(instant, latitude, longitude, 0)[0]
+        for instant in (start, noon, midnight, end)
+    ]
+    if min(altitudes) > -0.8333:
         return "polar_day", None, None
-    return "polar_night", start.astimezone(zone), end.astimezone(zone)
+    if max(altitudes) < -0.8333:
+        return "polar_night", start.astimezone(zone), end.astimezone(zone)
+    return "unavailable", None, None

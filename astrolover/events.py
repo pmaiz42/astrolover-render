@@ -246,6 +246,9 @@ def format_api_response(
         if start_date.isoformat() <= event["date"] <= end_date.isoformat()
     ]
     localized.sort(key=lambda event: datetime.fromisoformat(event["time"]).timestamp())
+    window = payload.get("utc_window")
+    if window is not None:
+        window = {**window, "events": [localize_event(event) for event in window["events"]]}
     release = payload.get("release")
     attribution = payload.get("attribution")
     return {
@@ -253,6 +256,7 @@ def format_api_response(
         "to": end_date.isoformat(),
         "timezone": timezone_name,
         "events": localized,
+        **({"utc_window": window} if window is not None else {}),
         **({"calendar": payload["calendar"]} if "calendar" in payload else {}),
         "source": {
             "name": "SpaceCatalog.org",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from threading import BoundedSemaphore
 from datetime import date, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -16,7 +17,7 @@ from astrolover.best_location import (
 )
 from astrolover.events import KNOWN_NAMES, KNOWN_PLANETS, format_api_response
 from astrolover.nominatim_cache import GeocodeUnavailable
-from astrolover.providers.nominatim import reverse_geocode
+from astrolover.providers.nominatim import nominatim_enabled, reverse_geocode
 from astrolover.providers.open_meteo import stores
 from astrolover.providers.spacecatalog import fetch_events
 from astrolover.quota_manager import QuotaUnavailable
@@ -25,21 +26,42 @@ from astrolover.spacecatalog_cache import CalendarUnavailable
 from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
+_expensive_capacity = BoundedSemaphore(max(1, min(5, int(os.getenv("ASTRO_BUSY_CAPACITY", "5")))))
+app.config["MET_WEATHER_FALLBACK_ENABLED"] = os.getenv("MET_WEATHER_FALLBACK_ENABLED", "").lower() in {"1", "true", "yes"}
 app.config["CLEAR_SKY_THRESHOLD"] = float(os.getenv("CLEAR_SKY_THRESHOLD", "50"))
 app.config["MIN_RECOMMENDATION_HOURS"] = int(
     os.getenv("MIN_RECOMMENDATION_HOURS", "2")
 )
+if not (
+    0 <= app.config["CLEAR_SKY_THRESHOLD"] <= 100
+    and 1 <= app.config["MIN_RECOMMENDATION_HOURS"] <= 25
+):
+    raise ValueError("Seuil de ciel dégagé ou durée de recommandation invalide.")
+
+
+def _night_date(raw):
+    day = date.fromisoformat(raw)
+    if day.isoformat() != raw or not 2 <= day.year <= 9998:
+        raise ValueError("Indiquez une date YYYY-MM-DD comprise entre les années 0002 et 9998.")
+    return day
 
 
 @app.get("/")
 def index():
-    tile_url = os.getenv("MAP_TILE_URL", "").strip()
+    configured_tile_url = os.getenv("MAP_TILE_URL", "").strip()
+    tile_url = configured_tile_url
     if not tile_url.startswith("https://") or not all(key in tile_url for key in ("{z}", "{x}", "{y}")):
         tile_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+    if not configured_tile_url:
+        map_attribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
+    else:
+        map_attribution = os.getenv("MAP_ATTRIBUTION", "").strip()
     return render_template(
         "index.html", localized_event_names=list(KNOWN_NAMES.values()),
         localized_planet_names=list(KNOWN_PLANETS.values()),
         map_tile_url=tile_url,
+        map_attribution=map_attribution,
+        geocode_enabled=os.getenv("NOMINATIM_AUTO_ENABLED", "0").strip().lower() in {"1", "true", "yes"},
     )
 
 
@@ -62,14 +84,13 @@ def observation():
     try:
         latitude = float(request.args["lat"])
         longitude = float(request.args["lon"])
-        date_value = request.args["date"]
-        selected_date = date.fromisoformat(date_value)
+        selected_date = _night_date(request.args["date"])
         if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
             raise ValueError("Les coordonnées sont hors limites.")
-        if selected_date.isoformat() != date_value or selected_date == date.max:
-            raise ValueError("Indiquez une date YYYY-MM-DD avec un lendemain valide.")
     except (KeyError, TypeError, ValueError) as error:
         return jsonify({"error": f"Paramètres invalides : {error}"}), 400
+    if not _expensive_capacity.acquire(timeout=0.1):
+        return jsonify({"error": "Capacité temporairement saturée."}), 503
 
     try:
         result = build_observation(
@@ -78,6 +99,7 @@ def observation():
             selected_date,
             clear_sky_threshold=app.config["CLEAR_SKY_THRESHOLD"],
             minimum_hours=app.config["MIN_RECOMMENDATION_HOURS"],
+            met_weather_enabled=app.config["MET_WEATHER_FALLBACK_ENABLED"],
         )
     except QuotaUnavailable as error:
         response = jsonify({"error": str(error)})
@@ -87,6 +109,8 @@ def observation():
     except (requests.RequestException, sqlite3.Error, ValueError) as error:
         app.logger.warning("Échec des fournisseurs AstroLover (%s)", type(error).__name__)
         return jsonify({"error": "Une source de données est indisponible."}), 502
+    finally:
+        _expensive_capacity.release()
     return jsonify(result)
 
 
@@ -114,18 +138,17 @@ def best_location():
     try:
         latitude = float(request.args["lat"])
         longitude = float(request.args["lon"])
-        date_value = request.args["date"]
-        selected_date = date.fromisoformat(date_value)
+        selected_date = _night_date(request.args["date"])
         token = _search_token(request.args.get("search_id"))
         radius_km = int(request.args["radius_km"])
         if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
             raise ValueError("Les coordonnées sont hors limites.")
-        if selected_date.isoformat() != date_value or selected_date == date.max:
-            raise ValueError("Indiquez une date YYYY-MM-DD avec un lendemain valide.")
         if not MIN_SEARCH_RADIUS_KM <= radius_km <= MAX_SEARCH_RADIUS_KM:
             raise ValueError("Le rayon doit être un entier compris entre 1 et 50 km.")
     except (KeyError, TypeError, ValueError) as error:
         return jsonify({"error": f"Paramètres invalides : {error}"}), 400
+    if not _expensive_capacity.acquire(timeout=0.1):
+        return jsonify({"error": "Capacité temporairement saturée."}), 503
 
     try:
         cancellation = {"cancelled": lambda: stores()[0].is_cancelled(token)} if token else {}
@@ -141,6 +164,8 @@ def best_location():
     except (OSError, sqlite3.Error, requests.RequestException, ValueError) as error:
         app.logger.warning("Échec de la recherche du meilleur lieu (%s)", type(error).__name__)
         return jsonify({"error": "La recherche météo est temporairement indisponible."}), 502
+    finally:
+        _expensive_capacity.release()
     return jsonify(result)
 
 
@@ -153,6 +178,8 @@ def location():
             raise ValueError("Les coordonnées sont hors limites.")
     except (KeyError, TypeError, ValueError) as error:
         return jsonify({"error": f"Paramètres invalides : {error}"}), 400
+    if not nominatim_enabled():
+        return jsonify({"error": "Le géocodage automatique est désactivé."}), 503
 
     try:
         result = reverse_geocode(latitude, longitude)
@@ -178,13 +205,16 @@ def astronomical_events():
             raise ValueError("Les dates doivent suivre le format YYYY-MM-DD.")
         if start_date > end_date:
             raise ValueError("« from » doit précéder ou égaler « to ».")
-        if start_date.year < 2 or end_date.year > 9998 or end_date - start_date > timedelta(days=730):
+        if start_date.year < 2 or end_date.year > 9998:
+            raise ValueError("Les années du calendrier doivent être comprises entre 0002 et 9998.")
+        if end_date - start_date > timedelta(days=730):
             raise ValueError("La période ne peut pas dépasser deux ans.")
     except (KeyError, TypeError, ValueError) as error:
         return jsonify({"error": f"Paramètres invalides : {error}"}), 400
 
     try:
-        payload = fetch_events(start_date, end_date, timezone_name)
+        options = {"browser_window": True} if request.args.get("utc_window") == "1" else {}
+        payload = fetch_events(start_date, end_date, timezone_name, **options)
         result = format_api_response(
             payload, start_date, end_date, timezone_name
         )

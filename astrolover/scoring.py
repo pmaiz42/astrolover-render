@@ -1,8 +1,8 @@
 """Astronomical quality, distinct from the observed cloud-cover percentage."""
 
 import os
-from datetime import timedelta
-from math import radians, sin, sqrt
+from datetime import timedelta, timezone
+from math import isfinite, radians, sin, sqrt
 from time import monotonic
 
 from astrolover.astronomy import sky_geometry
@@ -15,7 +15,10 @@ DARKNESS_SPAN_DEGREES = float(os.getenv("ASTRO_DARKNESS_SPAN_DEGREES", "12"))
 MOON_PENALTY = float(os.getenv("ASTRO_MOON_PENALTY", "0.25"))
 
 if not (
-    0 <= MIN_QUALITY <= 100
+    all(map(isfinite, (MIN_QUALITY, VISIBILITY_KM, PRECIPITATION_MM,
+                       TWILIGHT_DEGREES, DARKNESS_SPAN_DEGREES, MOON_PENALTY)))
+    and 0 <= TWILIGHT_DEGREES <= 90
+    and 0 <= MIN_QUALITY <= 100
     and VISIBILITY_KM > 0
     and PRECIPITATION_MM > 0
     and DARKNESS_SPAN_DEGREES > 0
@@ -38,18 +41,24 @@ def astronomical_quality(
 
 
 def quality_intervals(forecast, start, end, latitude, longitude, stats=None):
-    """Treat each hourly sample as holding over the following hour."""
+    """Combine instantaneous variables at t with the accumulation ending at t+1h."""
     if start is None or end is None:
         return []
     result = []
-    for hour in forecast.hours:
-        instant = hour["time"]
-        left, right = max(instant, start), min(instant + timedelta(hours=1), end)
+    step = timedelta(hours=1)
+    hours = {row["time"].astimezone(timezone.utc): row for row in forecast.hours}
+    instants = sorted(hours)
+    for index, instant in enumerate(instants):
+        following = instant + step
+        if index + 1 < len(instants):
+            following = min(following, instants[index + 1])
+        left, right = max(instant, start), min(following, end)
+        hour = hours[instant]
         if left >= right:
             continue
         cloud = hour.get("cloud_cover")
         visibility = hour.get("visibility")
-        precipitation = hour.get("precipitation")
+        precipitation = hours.get(instant + step, {}).get("precipitation")
         quality = None
         if cloud is not None and visibility is not None and precipitation is not None:
             midpoint = left + (right - left) / 2
@@ -63,12 +72,14 @@ def quality_intervals(forecast, start, end, latitude, longitude, stats=None):
         result.append(
             {
                 "time": left,
+                "sample_time": instant,
                 "end": right,
+                "precipitation_mm": precipitation,
                 "quality": quality,
                 "clear_sky": None if cloud is None else 100 - cloud,
             }
         )
-    return sorted(result, key=lambda item: item["time"])
+    return result
 
 
 def quality_coverage_complete(intervals, start, end):

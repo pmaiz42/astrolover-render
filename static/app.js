@@ -1,5 +1,5 @@
 (() => {
-  const defaultPoint = { lat: 46.2044, lon: 6.1432, localName: "Genève" };
+  const defaultPoint = { lat: 46.2044, lon: 6.1432, localName: "Genève · Suisse" };
   const mapContainer = document.querySelector("#map");
   const map = typeof L === "undefined" ? null : L.map("map", {
     zoomControl: false,
@@ -10,11 +10,12 @@
     L.control.zoom({ position: "topright" }).addTo(map);
     L.control.scale({ position: "bottomleft", metric: true, imperial: false }).addTo(map);
     const tileUrl = mapContainer.dataset?.tileUrl || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+    const defaultAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
+    const configuredAttribution = mapContainer.dataset?.mapAttribution;
     L.tileLayer(tileUrl, {
       maxZoom: 19,
       referrerPolicy: "strict-origin-when-cross-origin",
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+      attribution: configuredAttribution === undefined ? defaultAttribution : configuredAttribution,
     }).addTo(map);
   }
 
@@ -38,6 +39,10 @@
   const searchButton = document.querySelector("#search-button");
   const searchStatus = document.querySelector("#search-status");
   const returnLocationButton = document.querySelector("#return-location");
+  const coordinateForm = document.querySelector("#coordinate-form");
+  const latitudeInput = document.querySelector("#latitude-input");
+  const longitudeInput = document.querySelector("#longitude-input");
+  const coordinateStatus = document.querySelector("#coordinate-status");
   const radiusCircle = map ? L.circle([point.lat, point.lon], {
     radius: Number(searchRadius.value) * 1000,
     color: "#31556a",
@@ -46,8 +51,10 @@
     fillOpacity: 0.16,
     interactive: false,
   }).addTo(map) : null;
-  let activeRequest = 0;
+  const observationDelay = 150;
+  let activeObservation = null;
   let weatherUnavailable = false;
+  let searchBlockedByWeather = false;
   let activeLocationLookup = null;
   let searchState = "idle";
   let searchRequestId = 0;
@@ -58,6 +65,7 @@
   let previousSearchOrigin = null;
   const weekCache = new Map();
   const weekPending = new Map();
+  const utcWeeks = new Map();
   let weekPresentation = null;
   let weekExpiryTimer;
   let calendarGeneration = 0;
@@ -78,7 +86,7 @@
   function setSearchState(state) {
     searchState = state;
     const busy = state === "searching" || state === "applying";
-    searchButton.disabled = busy;
+    searchButton.disabled = busy || searchBlockedByWeather;
     searchButton.setAttribute("aria-busy", String(busy));
     searchButton.textContent = busy ? "Recherche en cours…" : "Trouver un meilleur endroit";
   }
@@ -160,16 +168,33 @@
     map.setView([latitude, displayLongitude(longitude)], Math.max(map.getZoom(), minimumZoom), options);
   }
 
-  function setPoint(latitude, longitude, { preserveSearch = false, privateLocation = false, localName = null } = {}) {
+  function setPoint(latitude, longitude, { preserveSearch = false, localName = null, deferred = !preserveSearch } = {}) {
     if (!preserveSearch) resetSearchState();
     const normalizedLongitude = ((longitude + 180) % 360 + 360) % 360 - 180;
-    point = { lat: latitude, lon: normalizedLongitude, privateLocation, localName };
+    point = { lat: latitude, lon: normalizedLongitude, localName };
     syncMapPoint();
     document.querySelector("#coordinates").textContent =
       `${point.lat.toFixed(4)}, ${point.lon.toFixed(4)}`;
+    if (latitudeInput) latitudeInput.value = String(point.lat);
+    if (longitudeInput) longitudeInput.value = String(point.lon);
     updatePlaceName();
-    return loadObservation();
+    return loadObservation({ deferred });
   }
+
+  coordinateForm?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const latitude = Number(latitudeInput.value);
+    const longitude = Number(longitudeInput.value);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
+      || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      coordinateStatus.textContent = "Coordonnées invalides : latitude −90 à 90, longitude −180 à 180.";
+      coordinateStatus.className = "status error";
+      return;
+    }
+    coordinateStatus.textContent = "";
+    coordinateStatus.className = "status";
+    setPoint(latitude, longitude, { deferred: false });
+  });
 
   map?.on("click", (event) => setPoint(event.latlng.lat, event.latlng.lng));
   map?.on("move", syncMapPoint);
@@ -191,26 +216,12 @@
     const origin = previousSearchOrigin;
     resetSearchState();
     hasUserSelectedDate = true;
-    setPoint(origin.lat, origin.lon, origin);
+    setPoint(origin.lat, origin.lon, { ...origin, deferred: false });
     recenterMap(origin.lat, origin.lon, 10);
   });
   document.querySelector("#week-previous").addEventListener("click", () => changeWeek(-7));
   document.querySelector("#week-next").addEventListener("click", () => changeWeek(7));
   document.querySelector("#today-button").addEventListener("click", () => selectDate(localDateString(new Date())));
-  document.querySelector("#locate-button").addEventListener("click", () => {
-    if (!navigator.geolocation) {
-      showError("La géolocalisation n’est pas disponible dans ce navigateur.");
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        setPoint(coords.latitude, coords.longitude, { privateLocation: true });
-        if (map) map.setView([point.lat, displayLongitude(point.lon)], 10);
-      },
-      () => showError("Position refusée ou indisponible. Cliquez sur la carte pour choisir un lieu."),
-      { enableHighAccuracy: false, timeout: 10000 },
-    );
-  });
 
   function showError(message) {
     document.querySelector("#coverage").textContent = message;
@@ -229,9 +240,9 @@
   function updatePlaceName() {
     stopPlaceLookup();
     const placeName = document.querySelector("#place-name");
-    const { lat, lon, localName, privateLocation } = point;
+    const { lat, lon, localName } = point;
     placeName.textContent = localName || `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
-    if (privateLocation || localName) return;
+    if (localName || mapContainer.dataset?.geocodeEnabled === "false") return;
 
     const lookup = { controller: new AbortController() };
     activeLocationLookup = lookup;
@@ -286,6 +297,7 @@
   }
 
   function changeWeek(days) {
+    calendarGeneration += 1;
     visibleWeekStart = addDays(visibleWeekStart, days);
     renderCalendar();
     loadWeekEvents();
@@ -298,7 +310,7 @@
     visibleWeekStart = startOfWeek(value);
     renderCalendar();
     loadWeekEvents();
-    loadObservation();
+    loadObservation({ deferred: true });
   }
 
   function formatWeek(start, end) {
@@ -377,6 +389,7 @@
   }
 
   function renderCalendar() {
+    const focusedDate = document.activeElement?.dataset?.calendarDate;
     calendarDays.replaceChildren();
     const weekEnd = addDays(visibleWeekStart, 6);
     document.querySelector("#week-label").textContent = formatWeek(visibleWeekStart, weekEnd);
@@ -394,7 +407,7 @@
       button.className = "calendar-day";
       if (value === selectedDate) button.classList.add("selected");
       if (value === today) button.classList.add("today");
-      button.setAttribute("role", "gridcell");
+      button.dataset.calendarDate = value;
       button.setAttribute("aria-pressed", String(value === selectedDate));
       button.setAttribute("aria-label", new Intl.DateTimeFormat("fr-CH", {
         timeZone: "UTC",
@@ -434,6 +447,7 @@
       button.append(eventList);
       button.addEventListener("click", () => selectDate(value));
       calendarDays.append(button);
+      if (focusedDate === value && typeof button.focus === "function") button.focus();
     }
     const status = document.querySelector("#calendar-status");
     const key = `${timezone}:${visibleWeekStart}`;
@@ -443,15 +457,26 @@
       : state === "partial" ? "Couverture astronomique partielle."
       : state === "expired" ? "Données astronomiques expirées." : "";
     status.className = `calendar-status${weekErrors.has(visibleWeekStart) ? " error" : ""}`;
+    const calendarAttribution = document.querySelector("#calendar-attribution");
+    const source = (weekPresentation?.attribution || (weekCache.get(key) || {}).attribution);
+    calendarAttribution.textContent = source?.name ? `Source : ${source.name}` : "";
+    if (source?.url) {
+      calendarAttribution.textContent = "Source : ";
+      const link = document.createElement("a");
+      link.href = source.url;
+      link.textContent = source.name || source.url;
+      calendarAttribution.append(link);
+    }
     renderEventSummary();
   }
 
   function applyCalendarWeek(weekStart, snapshot) {
     clearTimeout(weekExpiryTimer);
     const key = `${timezone}:${weekStart}`;
-    weekPresentation = { ...snapshot, key };
+    const expired = snapshot.expires <= Date.now();
+    weekPresentation = { ...snapshot, status: expired ? "expired" : snapshot.status, key };
     const remaining = snapshot.expires - Date.now();
-    if (snapshot.status === "complete" && remaining > 0 && remaining <= 2147483647) {
+    if (!expired && snapshot.status === "complete" && remaining > 0 && remaining <= 2147483647) {
       weekExpiryTimer = setTimeout(() => {
         if (weekPresentation?.key !== key || visibleWeekStart !== weekStart) return;
         weekPresentation.status = "expired";
@@ -470,6 +495,58 @@
     renderCalendar();
   }
 
+  function utcMidnight(date, zone) {
+    const nominal = Date.parse(`${date}T00:00:00Z`);
+    const format = new Intl.DateTimeFormat("en-CA", {
+      timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    });
+    function wallTime(instant) {
+      const parts = Object.fromEntries(format.formatToParts(instant).map(({type, value}) => [type, value]));
+      return Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`);
+    }
+    // Probe both sides of a possible offset transition. Missing midnights
+    // fall back to the server. Ambiguous midnights use the first occurrence.
+    const candidates = [nominal - 86400000, nominal, nominal + 86400000]
+      .map(instant => nominal - (wallTime(instant) - instant))
+      .filter(instant => wallTime(instant) === nominal);
+    return Math.min(...candidates);
+  }
+
+  function reuseWeek(start, zone) {
+    if (!utcWeeks.size) return null;
+    let left, right;
+    try {
+      left = utcMidnight(start, zone) / 1000;
+      right = utcMidnight(addDays(start, 7), zone) / 1000;
+    } catch {
+      return null;
+    }
+    if (!Number.isFinite(left) || !Number.isFinite(right)) return null;
+    const now = Date.now() / 1000;
+    for (const window of [...utcWeeks.values()].reverse()) {
+      let expiry = Infinity;
+      const complete = ["computed", "showers", "flybys"].every(family => {
+        let covered = left;
+        for (const [a, b, until] of [...(window.coverage[family] || [])].sort(([a], [b]) => a - b)) {
+          if (until <= now || b <= covered || a > covered) continue;
+          covered = b;
+          expiry = Math.min(expiry, until);
+          if (covered >= right) return true;
+        }
+        return false;
+      });
+      if (complete) {
+        const events = window.events.filter(event => {
+          const instant = Date.parse(event.time) / 1000;
+          return left <= instant && instant < right;
+        }).map(event => ({ ...event, date: localDateString(new Date(event.time), zone) }));
+        return { events, status: "complete", expires: expiry * 1000 };
+      }
+    }
+    return null;
+  }
+
   async function loadWeekEvents() {
     const weekStart = visibleWeekStart;
     const requestTimezone = timezone;
@@ -478,6 +555,11 @@
     const cached = weekCache.get(cacheKey);
     if (cached && cached.expires > Date.now()) {
       applyCalendarWeek(weekStart, cached);
+      return;
+    }
+    const reused = reuseWeek(weekStart, requestTimezone);
+    if (reused) {
+      applyCalendarWeek(weekStart, reused);
       return;
     }
     if (cached || weekPresentation?.key === cacheKey) {
@@ -491,19 +573,25 @@
     if (weekPending.get(cacheKey) === generation) return;
     weekPending.set(cacheKey, generation);
     renderCalendar();
-    const params = new URLSearchParams({ from: weekStart, to: addDays(weekStart, 6), timezone: requestTimezone });
+    const params = new URLSearchParams({ from: weekStart, to: addDays(weekStart, 6), timezone: requestTimezone, utc_window: "1" });
     try {
       const response = await fetch(`/api/v1/events?${params}`);
       if (!response.ok) throw new Error("Événements indisponibles");
       const data = await response.json();
+      if (weekPending.get(cacheKey) !== generation) return;
+      if (data.calendar?.status === "complete" && data.calendar.reusable !== false
+          && data.utc_window?.coverage && Array.isArray(data.utc_window.events)) {
+        utcWeeks.set(cacheKey, data.utc_window);
+        if (utcWeeks.size > 24) utcWeeks.delete(utcWeeks.keys().next().value);
+      }
       if (generation !== calendarGeneration) return;
       const snapshot = {
         events: Array.isArray(data.events) ? data.events : [],
         status: data.calendar?.status || "complete",
         expires: data.calendar ? data.calendar.expires_at * 1000 : Date.now() + 60000,
+        attribution: data.attribution || data.calendar?.attribution || null,
       };
-      if (snapshot.status === "expired") snapshot.expires = Date.now() + 30000;
-      if (data.calendar?.reusable !== false) weekCache.set(cacheKey, snapshot);
+      if (snapshot.status !== "expired" && data.calendar?.reusable !== false) weekCache.set(cacheKey, snapshot);
       if (weekCache.size > 24) weekCache.delete(weekCache.keys().next().value);
       if (weekStart === visibleWeekStart) applyCalendarWeek(weekStart, snapshot);
     } catch (error) {
@@ -519,6 +607,7 @@
     if (typeof nextTimezone !== "string" || nextTimezone === timezone) return false;
     timezone = nextTimezone;
     calendarGeneration += 1;
+    clearSearchMessage();
     weekPresentation = null;
     clearTimeout(weekExpiryTimer);
     eventsByDate.clear();
@@ -544,19 +633,38 @@
       chart.innerHTML = '<p class="empty-state">Aucune heure de prévision disponible pour cette nuit.</p>';
       return;
     }
-    forecast.hours.forEach((hour) => {
+    forecast.hours.forEach((hour, index) => {
       const wrapper = document.createElement("div");
       wrapper.className = "chart-column";
+      wrapper.setAttribute("role", "listitem");
+      const current = Date.parse(hour.time);
+      const next = index + 1 < forecast.hours.length ? Date.parse(forecast.hours[index + 1].time) : NaN;
+      const previous = index > 0 ? Date.parse(forecast.hours[index - 1].time) : NaN;
+      const seconds = Number.isFinite(next - current) && next > current
+        ? (next - current) / 1000
+        : Number.isFinite(current - previous) && current > previous ? (current - previous) / 1000 : 3600;
+      wrapper.style.flexGrow = String(Math.max(1, seconds / 3600));
+      wrapper.title = `Intervalle de prévision : ${seconds / 3600} h`;
       const value = hour.clear_sky;
+      const localLabel = formatTime(hour.time);
+      const utcLabel = new Intl.DateTimeFormat("fr-CH", { timeZone: "UTC", hour: "2-digit", minute: "2-digit" }).format(new Date(hour.time));
+      wrapper.setAttribute("aria-label", `${localLabel} (UTC ${utcLabel}) : ${value === null ? "donnée indisponible" : `${value}% de ciel dégagé`}${hour.precipitation_mm != null ? `, ${hour.precipitation_mm} mm de précipitations` : ""}`);
       const bar = document.createElement("div");
       bar.className = `chart-bar${value === null ? " unavailable" : ""}`;
       bar.style.height = value === null ? "6px" : `${Math.max(value, 3)}%`;
       bar.title = value === null ? "Donnée indisponible" : `${value}% de ciel dégagé`;
+      if (hour.precipitation_mm != null) bar.title += ` · Précipitations ${hour.precipitation_mm} mm`;
+      if (hour.relative_humidity != null) bar.title += ` · Humidité ${hour.relative_humidity}%`;
       const label = document.createElement("span");
-      label.textContent = new Intl.DateTimeFormat("fr-CH", {
-        timeZone: timezone,
-        hour: "2-digit",
-      }).format(new Date(hour.time));
+      if (forecast.source === "met_norway") {
+        label.textContent = formatTime(hour.time);
+      } else {
+        label.textContent = new Intl.DateTimeFormat("fr-CH", {
+          timeZone: timezone,
+          hour: "2-digit",
+          ...(hour.time.slice(14, 16) !== "00" ? { minute: "2-digit" } : {}),
+        }).format(new Date(hour.time));
+      }
       wrapper.append(bar, label);
       chart.append(wrapper);
     });
@@ -579,16 +687,25 @@
     document.querySelector("#moon-events").title = data.moon.source === "local" || data.moon.source === "mixed"
       ? "Horaires calculés localement en tout ou partie" : "";
     weatherUnavailable = data.forecast.status === "unavailable";
+    const metFallback = data.forecast.source === "met_norway";
+    searchBlockedByWeather = weatherUnavailable || metFallback || data.forecast.stale === true;
+    setSearchState(searchState);
     renderChart(data.forecast);
     let coverageMessage;
-    if (weatherUnavailable) {
+    if (metFallback) {
+      const steps = data.forecast.sample_steps_seconds.map(seconds => `${seconds / 3600} h`).join(" / ");
+      coverageMessage = steps ? `Prévisions de secours, pas observés ${steps}.` : "Prévisions de secours.";
+      coverageMessage += " Visibilité et couches nuageuses indisponibles.";
+    } else if (weatherUnavailable) {
       coverageMessage = "Prévisions météo indisponibles.";
     } else if (data.night.status === "polar_day") {
       coverageMessage = "Jour polaire : aucune nuit astronomique à analyser à cette date.";
     } else if (data.night.status === "polar_night") {
       coverageMessage = `Nuit polaire — ${data.forecast.available_hours}/${data.forecast.expected_hours} heures de prévisions disponibles.`;
     } else if (data.night.status === "unavailable") {
-      coverageMessage = "Les horaires solaires ne sont pas disponibles pour cette date.";
+      coverageMessage = data.night.sunset || data.night.sunrise
+        ? "Horaires solaires partiels pour cette date."
+        : "Les horaires solaires ne sont pas disponibles pour cette date.";
     } else if (data.forecast.status === "complete") {
       coverageMessage = `${data.forecast.available_hours} heures couvertes par les prévisions.`;
     } else {
@@ -597,23 +714,43 @@
     if (data.forecast.quality_coverage_complete === false || data.forecast.quality_available_intervals < data.forecast.quality_expected_intervals) {
       coverageMessage += " Qualité astronomique partiellement disponible.";
     }
+    if (data.forecast.source === "open_meteo") coverageMessage += " Source Open-Meteo.";
     if (data.night.source === "local") coverageMessage += " Horaires solaires calculés localement.";
     if (data.timezone_source === "utc_fallback") coverageMessage += " Horaires en UTC.";
     if (data.timezone_source === "offline_approximate") coverageMessage += " Fuseau estimé.";
     const freshness = data.forecast.stale
       ? `Prévision expirée en cache, récupérée il y a ${Math.floor(data.forecast.age_seconds / 60)} min.`
-      : "";
+      : metFallback ? `Prévision fraîche, vérifiée il y a ${Math.floor(data.forecast.age_seconds / 60)} min.` : "";
     if (freshness) coverageMessage += ` ${freshness}`;
-    document.querySelector("#coverage").textContent = coverageMessage;
+    const coverage = document.querySelector("#coverage");
+    coverage.textContent = coverageMessage;
+    if (data.forecast.attribution?.url) {
+      const provider = document.createElement("a");
+      provider.href = data.forecast.attribution.url;
+      provider.textContent = data.forecast.attribution.name;
+      const license = document.createElement("a");
+      license.href = data.forecast.attribution.license;
+      license.textContent = "CC BY 4.0";
+      coverage.append(metFallback ? " Données adaptées de " : " Données de ", provider, " · ", license, ".");
+    }
+    if (data.night.attribution?.url) coverage.append(" Calculs locaux : Astronomy Engine.");
+    if (data.moon.attribution?.url) {
+      const moonProvider = document.createElement("a");
+      moonProvider.href = data.moon.attribution.url;
+      moonProvider.textContent = data.moon.attribution.name;
+      coverage.append(" Lune : ", moonProvider, ".");
+    }
     document.querySelector("#coverage").className =
       `status${data.forecast.status === "complete" && !data.forecast.stale && data.night.status !== "polar_day" ? "" : " warning"}`;
 
     const recommendation = data.recommendation;
     document.querySelector("#recommendation-time").textContent = recommendation
       ? `${formatTime(recommendation.start)} – ${formatTime(recommendation.end)}`
-      : weatherUnavailable ? "Prévisions indisponibles" : "Aucun créneau ne répond aux critères";
+      : metFallback ? "Score complet indisponible"
+        : weatherUnavailable ? "Prévisions indisponibles" : "Aucun créneau ne répond aux critères";
     document.querySelector("#recommendation-explanation").textContent =
-      freshness || recommendation?.explanation || (weatherUnavailable
+      metFallback ? "Recherche indisponible sans prévisions Open-Meteo fraîches."
+        : freshness || recommendation?.explanation || (weatherUnavailable
         ? data.forecast.error?.code === "quota" ? "Limite météo temporairement atteinte." : "Les horaires restent disponibles selon les sources."
         : "Essayez une autre nuit ou un autre lieu.");
     const apiUrl = new URL("/api/v1/observation", window.location.origin);
@@ -625,9 +762,34 @@
     apiLink.hidden = false;
   }
 
-  async function loadObservation() {
-    const requestId = ++activeRequest;
+  function loadObservation({ deferred = false } = {}) {
+    const query = new URLSearchParams({
+      lat: point.lat.toFixed(4),
+      lon: point.lon.toFixed(4),
+      date: selectedDate,
+    }).toString();
+    if (activeObservation?.query === query) {
+      if (!deferred && activeObservation.timer !== undefined) activeObservation.send();
+      return activeObservation.promise;
+    }
+    if (activeObservation) {
+      clearTimeout(activeObservation.timer);
+      activeObservation.controller.abort();
+      activeObservation.finish(false);
+    }
+    const job = { query, controller: new AbortController() };
+    job.promise = new Promise(resolve => { job.finish = resolve; });
+    job.send = async () => {
+      clearTimeout(job.timer);
+      job.timer = undefined;
+      const rendered = await fetchObservation(job);
+      if (activeObservation === job) activeObservation = null;
+      job.finish(rendered);
+    };
+    activeObservation = job;
     weatherUnavailable = false;
+    searchBlockedByWeather = false;
+    setSearchState(searchState);
     for (const id of ["sunset", "sunrise", "moon-phase", "moon-events"]) {
       const field = document.getElementById(id);
       field.textContent = "—";
@@ -640,25 +802,28 @@
     document.querySelector("#recommendation-explanation").textContent = "";
     document.querySelector("#coverage").textContent = "Chargement des sources…";
     document.querySelector("#coverage").className = "status";
-    const query = new URLSearchParams({
-      lat: point.lat.toFixed(4),
-      lon: point.lon.toFixed(4),
-      date: selectedDate,
-    });
+    if (deferred) job.timer = setTimeout(job.send, observationDelay);
+    else job.send();
+    return job.promise;
+  }
+
+  async function fetchObservation(job) {
     try {
-      const response = await fetch(`/api/v1/observation?${query}`);
+      const response = await fetch(`/api/v1/observation?${job.query}`, { signal: job.controller.signal });
       const data = await response.json();
-      if (requestId !== activeRequest) return;
+      if (activeObservation !== job) return false;
       if (!response.ok) throw new Error(data.detail || data.error || "Erreur de chargement.");
       const calendar = updateTimezone(data.timezone, {
         adjustDate: data.timezone_source !== "utc_fallback",
       });
       if (calendar?.dateChanged) {
+        activeObservation = null;
         return loadObservation();
       }
       renderObservation(data);
+      return true;
     } catch (error) {
-      if (requestId === activeRequest) {
+      if (activeObservation === job) {
         document.querySelector("#recommendation-time").textContent = "Prévisions indisponibles";
         showError(`Prévisions indisponibles : ${error.message}`);
       }
@@ -668,8 +833,8 @@
 
   async function searchBestLocation() {
     if (searchState === "searching" || searchState === "applying") return;
-    if (weatherUnavailable) {
-      searchStatus.textContent = "Recherche indisponible sans prévisions météo.";
+    if (searchBlockedByWeather) {
+      searchStatus.textContent = "Recherche indisponible sans prévisions Open-Meteo fraîches.";
       searchStatus.className = "search-status error";
       return;
     }
@@ -686,6 +851,7 @@
     searchStatus.textContent = "Analyse des prévisions dans le rayon sélectionné…";
     searchStatus.className = "search-status";
 
+    if (activeObservation?.timer !== undefined) activeObservation.send();
     const query = new URLSearchParams({
       lat: origin.lat.toFixed(4),
       lon: origin.lon.toFixed(4),
@@ -693,6 +859,7 @@
       radius_km: String(radiusKm),
       search_id: activeSearchToken,
     });
+
     try {
       const response = await fetch(`/api/v1/best-location?${query}`, {
         signal: controller.signal,
@@ -726,7 +893,7 @@
         const updates = setPoint(
           latitude,
           longitude,
-          { preserveSearch: true, privateLocation: origin.privateLocation },
+          { preserveSearch: true },
         );
         recenterMap(point.lat, point.lon, 10, { animate: false });
         const observation = await updates;

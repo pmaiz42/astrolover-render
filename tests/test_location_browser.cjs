@@ -33,7 +33,6 @@ function browser() {
   const context = {
     document, window: {addEventListener() {}}, console, URLSearchParams, AbortController,
     L: {map: () => map, marker: layer, circle: layer, tileLayer: layer, control: {zoom: layer, scale: layer}},
-    navigator: {geolocation: {getCurrentPosition(callback) { callback({coords: {latitude: 46.6, longitude: 6.6}}); }}},
     crypto: {getRandomValues: bytes => bytes.fill(1)},
     setTimeout(fn, delay) { timers.set(++nextTimer, {fn, at: now + delay}); return nextTimer; },
     clearTimeout(id) { timers.delete(id); },
@@ -76,7 +75,7 @@ const named = name => ({ok: true, json: async () => ({name})});
 
 test("public clicks are grouped, obsolete responses ignored, name bounded by a deadline", async () => {
   const ui = browser();
-  assert.equal(ui.label(), "Genève");
+  assert.equal(ui.label(), "Genève · Suisse");
   for (let i = 1; i <= 5; i++) void ui.click(46 + i / 100, 6);
   assert.equal(ui.label(), "46.0500, 6.0000");
   await ui.advance(299);
@@ -96,18 +95,21 @@ test("public clicks are grouped, obsolete responses ignored, name bounded by a d
   assert.equal(ui.label(), "45.0000, 5.0000");
 });
 
-test("GPS privacy follows derived points and return to the origin", async () => {
-  const ui = browser();
-  ui.document.querySelector("#locate-button").click();
-  ui.app.selectDate("2026-12-11");
-  await ui.app.searchBestLocation();
-  await ui.advance(3000);
-  assert.equal(ui.label(), "46.2100, 6.1500");
-  ui.document.querySelector("#return-location").click();
-  await ui.advance(3000);
-  assert.equal(ui.label(), "46.6000, 6.6000");
-  assert.equal(ui.lookups.length, 0);
-  assert.equal(ui.observations, 4);
+test("Geneva uses its local name on startup and on return from a recommendation", async () => {
+  for (let load = 0; load < 2; load += 1) {
+    const ui = browser();
+    assert.equal(ui.label(), "Genève · Suisse");
+    await ui.advance(3000);
+    assert.equal(ui.lookups.length, 0);
+    await ui.app.searchBestLocation();
+    assert.equal(ui.label(), "46.2100, 6.1500");
+    ui.document.querySelector("#return-location").click();
+    await ui.advance(3000);
+    assert.equal(ui.label(), "Genève · Suisse");
+    assert.equal(ui.document.querySelector("#coordinates").textContent, "46.2044, 6.1432");
+    assert.equal(ui.lookups.length, 0);
+    assert.equal(ui.observations, 2);
+  }
 });
 
 test("recommendation completes immediately while lookup may fail independently", async () => {

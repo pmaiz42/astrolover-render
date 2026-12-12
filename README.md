@@ -7,7 +7,7 @@ Ce README décrit la mise en œuvre dans `Partie-2/`. Le projet TP3 comporte aus
 ## Fonctionnalités
 
 - Carte interactive centrée par défaut sur Genève, avec fond OpenStreetMap et sélection possible partout sur Terre. Sur ordinateur, les colonnes ont la même largeur; la carte mesure 40 vh de haut et les blocs sont alignés sur une grille commune.
-- Sélection d’un lieu par clic ou géolocalisation du navigateur. La géolocalisation est facultative; elle nécessite l’autorisation du navigateur.
+- Lieu initial fixé à Genève (46.2044, 6.1432). Sélection d’un autre lieu par clic sur la carte.
 - Choix de la date de début de la nuit. La nuit va du coucher du Soleil ce jour-là au lever du Soleil le lendemain, dans le fuseau horaire déterminé par Open-Meteo pour le lieu.
 - Graphique horaire de ciel dégagé, état de complétude des prévisions et événements lunaires.
 - Créneau recommandé à partir de la couverture nuageuse prévue. L’application ne garantit pas la visibilité des étoiles.
@@ -34,7 +34,7 @@ Le navigateur charge les tuiles raster directement auprès d’OpenStreetMap par
 
 ## Déploiement public sur Render
 
-Le dépôt contient `render.yaml` à sa racine. Il configure un service web Python gratuit dans la région de Francfort, dont le dossier d’application est `Partie-2/`. Render installe les dépendances, démarre Flask avec Gunicorn et vérifie `/health`.
+Le dépôt contient `render.yaml` à sa racine. Il configure un service web Python gratuit dans la région de Francfort, dont le dossier d’application est `Partie-2/`. Render installe les dépendances, démarre Flask avec Gunicorn et vérifie `/health`. Pour la première validation locale et Render, la configuration déclare un worker et six threads, avec un délai Gunicorn de 90 secondes et sans préchargement.
 
 1. Connecter GitLab à Render depuis les paramètres du compte Render, dans **Git Deployment Credentials**. Pour activer les déploiements automatiques d’un projet GitLab, le compte doit avoir le rôle **Maintainer** ou **Owner** sur le projet.
 2. Dans le tableau de bord Render, choisir **New → Blueprint**, puis le dépôt GitLab `tp3-mashup` et sa branche `main`. Render détecte `render.yaml`.
@@ -43,10 +43,28 @@ Le dépôt contient `render.yaml` à sa racine. Il configure un service web Pyth
 
 Le service gratuit peut se mettre en veille après une période d’inactivité et mettre un moment à répondre lors du premier accès suivant. Vérifier les limites et conditions actuelles de Render avant le déploiement.
 
+
+### Secours météorologique pour le bulletin
+
+Le secours Locationforecast 2.0 Compact est désactivé par défaut. Pour l’activer, définir `MET_WEATHER_FALLBACK_ENABLED=1` côté serveur et renseigner `MET_NORWAY_USER_AGENT` avec un identifiant AstroLover et un contact joignable. L’unique contrôle réseau local Compact a été effectué pour Genève. L’activation et la vérification sur Render constituent une étape distincte. Open-Meteo conserve le score et la recherche de points. MET Norway est sollicité uniquement pour le bulletin mis en difficulté par la source principale.
+
+Le serveur conserve au plus 128 blocs Compact, dans une table distincte de Sunrise. Il normalise les coordonnées à quatre décimales par troncature et partage l’admission et les suspensions globales entre les deux produits MET. Pour une requête Compact identique, une garde conservatrice de trois heures s’applique dans toutes les régions. Les échéances plus longues indiquées par le fournisseur sont respectées. À échéance, les réponses sont revalidées conditionnellement lorsque `Last-Modified` est disponible. Aucune interrogation périodique n’est faite. Le disque de Render gratuit peut être remis à zéro au redémarrage, redéploiement ou à la mise en veille, ce qui supprime cache et suspensions locales.
+
+Le contrat conserve les champs du bulletin Open-Meteo et ajoute `forecast.source`. En secours, `forecast.attribution` identifie MET Norway, la documentation source, CC BY 4.0 et l’adaptation des données. Les entrées `forecast.hours` sont alors des échantillons natifs avec `time` local, `time_utc`, nuages totaux et humidité. `sample_steps_seconds` décrit les écarts observés, `available_samples` compte les valeurs de nébulosité disponibles et `available_hours` vaut `null` pour ce mode. Les cumuls en mm sont dans `precipitation_intervals` avec bornes UTC d’origine, sans subdivision. `updated_at` désigne la mise à jour fournisseur et `fetched_at` la dernière réception ou revalidation. `stale` distingue les données expirées. `score_available=false` et `recommendation=null` signalent que le score complet ne peut pas être calculé. `forecast.error` peut conserver la cause côté Open-Meteo et `fallback_error` la cause d’un secours indisponible. Le mode MET annonce une couverture partielle pour distinguer ses observations natives de la couverture enrichie. [Conditions MET Norway](https://docs.api.met.no/doc/TermsOfService) · [Licence](https://docs.api.met.no/doc/License.html)
+
+
+### Validation avant publication et retour arrière
+
+Conserver Gunicorn à un worker et six threads. Render fournit `PORT`; la configuration se lie à cette valeur si elle existe. Le Blueprint GitLab vise `Partie-2`. Si Render utilise le miroir où cette partie est à la racine, vérifier la racine effective dans la configuration du service. Les chemins SQLite `OPEN_METEO_DB` et `MET_NORWAY_CACHE_DB` sont optionnels et restent éphémères sur Render gratuit. Le secours peut rester désactivé avec `MET_WEATHER_FALLBACK_ENABLED=0`.
+
+Après accord de publication, relever d’abord le dernier déploiement sain et les échéances de quota connues. Vérifier `/health`, puis un bulletin à Genève et, si sa couverture le permet, la nuit suivante au même point. Vérifier la provenance et l’absence de nouveaux envois quand le cache couvre le deuxième bulletin. Laisser les suspensions se terminer. Une panne ne justifie ni un redémarrage destiné à réinitialiser les quotas ni un test de charge. En cas de régression, désactiver le secours après accord ou revenir au dernier déploiement sain. Le redéploiement peut effacer les suspensions locales, y compris lors d’un retour arrière.
+
+La [réponse de Genève conservée](tests/fixtures/met_locationforecast_geneva.json) est rejouée hors ligne. Le contrôle réel donne HTTP 200, environ 217 ms, 38 029 octets JSON décodés et 87 instants. Le [bilan de validation](SUIVI_OPTIMISATIONS.md) décrit les deux corrections observées, les tests simulés de panne et la matrice de conformité au TP3. Les timeouts du transport Compact sont de 1,5 s en connexion et 2,5 s d’inactivité en lecture. Une réponse lente qui continue à émettre peut retenir plus longtemps le bulletin JSON unique, sans effacer les éphémérides calculées.
+
 ## Utilisation
 
 1. Choisir une date en cliquant sur un jour du calendrier à droite, ou utiliser **Aujourd’hui**.
-2. Cliquer n’importe où sur la carte pour choisir un lieu, ou utiliser le bouton de géolocalisation.
+2. Cliquer sur la carte pour choisir un lieu.
 3. Lire les horaires du Soleil, le graphique de ciel dégagé, la recommandation et les informations lunaires.
 4. Dans **Rechercher un meilleur endroit**, choisir un rayon puis lancer la recherche. Le cercle bleu montre la zone analysée; le curseur ne déclenche aucune requête météo. Une recherche en cours est annulée si le lieu, la date ou le rayon change.
 5. Si un meilleur point est trouvé, AstroLover le sélectionne et actualise les données sans changer la date. Le bulletin météo groupé de la recherche est réutilisé pour éviter une requête Forecast redondante. Le bouton **Retour au lieu initial** restaure le point de départ.
@@ -64,6 +82,8 @@ Le service gratuit peut se mettre en veille après une période d’inactivité 
 | [OpenStreetMap Nominatim](https://nominatim.org/release-docs/latest/api/Reverse/) | Point d’intérêt, bâtiment, rue ou lieu-dit le plus précis disponible, puis quartier/localité et pays; résultats confirmés mis en cache 30 jours, absences confirmées 24 heures. | Géocodage des lieux publics sélectionnés, avec cadence partagée entre workers et attribution OpenStreetMap. |
 
 SpaceCatalog renvoie les événements en UTC. AstroLover les convertit dans le fuseau horaire du lieu sélectionné avant de les regrouper par jour. Les catégories et les principaux noms connus sont traduits à partir d’un dictionnaire local; les titres inconnus restent ceux de la source, avec une description générique de leur catégorie. Aucune propriété scientifique propre à un événement inconnu n’est déduite. Les événements avec une source amont gardent sa licence et son attribution; pour les événements calculés, les mentions fournies par SpaceCatalog sont conservées dans `source`.
+
+Les changements de date ou de lieu mettent immédiatement à jour la sélection. Le bulletin part après 150 ms de stabilité et une demande identique déjà en cours est partagée. Le démarrage, le retour au point précédent et l’application d’une recommandation chargent directement le bulletin. Un clic explicite de recherche lance immédiatement tout bulletin encore programmé pour la sélection courante. Une demande dépassée est retirée avant envoi ou interrompue côté navigateur après envoi. Les appels fournisseur déjà partis peuvent rester comptabilisés.
 
 ## API
 
@@ -133,12 +153,12 @@ curl "http://127.0.0.1:5000/api/v1/location?lat=46.2044&lon=6.1432"
 
 #### Configuration Nominatim
 
-- `NOMINATIM_URL` contient l’URL de l’endpoint inverse. Sa valeur par défaut pointe vers le service public. Une valeur vide désactive le géocodage. Changer cette valeur permet d’utiliser une instance ou une passerelle compatible JSONv2 sans mettre à jour le client.
+- `NOMINATIM_URL` contient l’URL de l’endpoint inverse. Sa valeur par défaut pointe vers le service public. Une valeur vide désactive le géocodage. `NOMINATIM_AUTO_ENABLED=0` désactive les transmissions automatiques de coordonnées. Changer cette valeur permet d’utiliser une instance ou une passerelle compatible JSONv2 sans mettre à jour le client.
 - `NOMINATIM_USER_AGENT` permet de configurer l’identification d’AstroLover. Conserver l’attribution et respecter les conditions ODbL. Le plafond public d’une requête par seconde s’applique à l’ensemble de l’application. [Politique Nominatim](https://operations.osmfoundation.org/policies/nominatim/) · [Licence des données](https://www.openstreetmap.org/copyright)
 - `NOMINATIM_CACHE_DIR` désigne un répertoire privé accessible en écriture et partagé par tous les workers d’une même instance Linux. Par défaut, il se trouve dans le dossier temporaire du système. Utiliser un volume persistant pour survivre à une recréation de l’instance. Ne pas supprimer le verrou ou la base pendant que des workers tournent.
 - Le cache contient jusqu’à 5 000 entrées. La coordination autorise un envoi en vol et attend au moins 1,2 s après la fin d’un envoi avant d’en admettre un autre. Une réservation survit temporairement à l’arrêt du worker. Un 403 suspend le fournisseur jusqu’à investigation. Après correction, l’exploitant peut retirer la suspension de la table `suspension` du SQLite en arrêtant les workers au préalable.
 - Des réplicas indépendants, des déploiements qui se chevauchent ou un poste de développement actif en parallèle exigent une passerelle expéditrice commune, ou la désactivation du service public sur tous les autres points d’envoi. En cas de coordination locale indisponible, le géocodage renvoie un 503.
-- Le navigateur utilise un nom local au démarrage. Il garde les positions GPS et les recommandations dérivées en coordonnées. La résolution d’un nom ne retarde pas l’application d’une recommandation. Le cache ne conserve que les libellés, leurs dates de validité et une clé dérivée. Configurer les éventuels journaux du proxy et de Gunicorn pour omettre la chaîne de requête de cette route.
+- Le navigateur affiche « Genève · Suisse » au démarrage sans appeler le géocodage inverse. La résolution d’un nom ne retarde pas l’application d’une recommandation. Le cache ne conserve que les libellés, leurs dates de validité et une clé dérivée. Configurer les éventuels journaux du proxy et de Gunicorn pour omettre la chaîne de requête de cette route.
 
 ### `GET /api/v1/events`
 
@@ -152,6 +172,8 @@ La réponse contient `timezone`, la liste `events` (date et heure locale, nom, c
 
 `calendar.status` distingue `complete`, `partial`, `expired` et `unavailable`. Une liste vide correspond à une absence confirmée uniquement lorsque la couverture est complète. Une indisponibilité sans données utilisables donne HTTP 502. `calendar.source` indique `live` ou `cache`, `expires_at` est une échéance Unix en secondes, `coverage` expose les manques par famille et `blocks` expose les dates de collecte et d’expiration, la provenance et les métadonnées JPL reçues. Les informations orbitales, leur couverture et la fraîcheur locale restent distinctes. Le calendrier global ne détermine pas la visibilité depuis le lieu choisi.
 
+Le client calendrier peut demander `utc_window=1` à la route AstroLover. Une réponse complète et réutilisable peut alors inclure les instants UTC déjà acquis et les intervalles UTC semi-ouverts couverts par chaque famille, avec leur échéance propre. Aucun appel SpaceCatalog supplémentaire n’est réalisé pour produire cette fenêtre. Le navigateur recalcule les dates civiles au changement de fuseau et redemande le calendrier si une famille est expirée, incomplète ou ne couvre pas les jours visibles.
+
 #### Cache SpaceCatalog
 
 - À froid, les catégories manquantes peuvent partager un bloc mensuel UTC, y compris les passages d’astéroïdes. Au renouvellement, le client demande seulement les catégories et les jours consultés qui manquent. Le cache réutilise les intersections fraîches même si la zone change. Les résultats sont chargés à la demande.
@@ -164,6 +186,14 @@ La réponse contient `timezone`, la liste `events` (date et heure locale, nom, c
 
 La qualité horaire est `Q = 100 × C × V × P × D × M`. Les facteurs par défaut sont la fraction de ciel dégagé, `min(1, √(visibilité_km / 20))`, un veto à partir de 0,1 mm de précipitations, `clamp((-altitude_soleil − 6) / 12, 0, 1)` et `1 − 0,25 × fraction_lune × max(0, sin(altitude_lune))`. Astronomy Engine calcule les altitudes topocentriques et la fraction éclairée localement. Les couches nuageuses sont conservées pour analyse et le score utilise la couverture totale.
 
+### Publication et Render
+
+La publication doit exclure `.venv`, caches, bases SQLite temporaires, journaux et fichiers personnels. Les caches fournisseurs sont éphémères sur Render : après redémarrage ou changement d’instance, les suspensions et échéances locales sont perdues. L’exploitation doit donc désactiver manuellement un fournisseur en difficulté via ses variables d’environnement et respecter les échéances observées, sans supposer qu’elles persistent. Avant mise en ligne, vérifier dans le tableau de bord Render le plan gratuit, le workspace, la racine `Partie-2`, les commandes de build/démarrage, les limites d’heures, bande passante, compilation et dépenses. Gunicorn reste configuré avec un worker, six threads et cinq traitements coûteux.
+
+L’environnement de référence est Python 3.13.5 avec Flask 3.1.3, Requests 2.34.2, Gunicorn 26.0.0, Astronomy Engine 2.1.19 et NumPy 2.5.5. Les clients MET suivent au plus deux redirections HTTPS vers `api.met.no`; Compact et Sunrise rejettent les destinations externes. La suspension locale reste perdue avec le stockage éphémère : une désactivation manuelle conservatrice est nécessaire après perte d’état.
+
+Par défaut, `reverse_geocode()` et la route `/api/v1/location` sont désactivées lorsque `NOMINATIM_AUTO_ENABLED` n’est pas défini ; l’activation doit être explicite. Les tests du fournisseur activent cette option uniquement dans leur environnement de simulation.
+
 La recherche et le bulletin maximisent la somme de `Q/100 × durée`. Le créneau dure au moins deux heures consécutives avec au moins 50 % de ciel dégagé et 40/100 de qualité. Le Soleil et la Lune sont évalués au milieu de chaque intervalle, tronqué aux limites de la nuit. Une donnée météo requise absente interrompt le créneau. Les instants sont comparés en UTC pour respecter les changements d’heure et les fuseaux fractionnaires.
 
 ## Quotas et cache Open-Meteo
@@ -171,6 +201,8 @@ La recherche et le bulletin maximisent la somme de `Q/100 × durée`. Le crénea
 Le gestionnaire SQLite comptabilise chaque tentative HTTP, ses localisations et ses unités estimées. Chaque localisation vaut une unité pour notre contrat d’au plus dix variables, huit jours et un modèle, même si des dizaines de points partagent une requête HTTP. Les fenêtres glissantes sont de 60 secondes, une heure, 24 heures et 31 jours. Chaque fenêtre réserve 20 % de son plafond aux chargements ordinaires. Le HTTP 429 déclenche une pause partagée selon `Retry-After`, le corps de la réponse ou, à défaut, une temporisation progressive de 15 à 900 secondes. Aucun rejeu automatique immédiat. [Règles de comptabilisation Open-Meteo](https://open-meteo.com/en/pricing)
 
 Avant l’envoi, le gestionnaire réserve le coût estimé. Le `X-RateLimit-Cost` valide de la réponse remplace ensuite cette estimation, y compris pour un HTTP 429. `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `X-RateLimit-Window` et `X-RateLimit-Limit` servent à limiter les prochains lots pendant la fenêtre annoncée. Le reset est interprété comme un horodatage Unix en secondes ou millisecondes. Une fenêtre active se resserre lorsque le fournisseur annonce un solde inférieur, même si les réponses arrivent dans le désordre. Si le plafond amont est connu, les recherches laissent 20 % de ce plafond disponibles. La réservation tient compte du coût par localisation réel le plus élevé observé au cours de la dernière heure. Les compteurs glissants locaux restent actifs. Lorsque les en-têtes manquent ou sont invalides, la réservation estimée et les mécanismes locaux restent applicables.
+
+Le masque Natural Earth est chargé à la première recherche qui utilise le filtre terrestre. Les threads d’un worker partagent le masque après son initialisation complète. Une lecture à chaud utilise directement le masque disponible. En cas d’échec, un appel suivant peut retenter le chargement. La résolution au 1:50m et les critères de filtrage sont conservés.
 
 Les prévisions valides sont partagées entre le bulletin et la recherche. Les longitudes à la limite de l’antiméridien utilisent la même clé. Un résultat de recherche mis en cache revalide les prévisions et leurs dates d’acquisition, notamment lors d’un passage à minuit ou au coucher du Soleil. Une réponse invalide à une position identifiable produit un résultat partiel et les autres positions valides restent utilisables. Les réponses couvrent jusqu’à sept nuits, avec un cache mémoire borné et SQLite. Les entrées hors délai sont conservées temporairement pour le bulletin, qui signale leur âge et leur expiration. Elles sont exclues des recommandations géographiques. Les lots simultanés partagent leurs coordonnées communes dans le même processus et conservent des connexions HTTP par thread. Une place réseau est réservée aux bulletins ordinaires. SQLite utilise le journal WAL pour permettre la lecture pendant les écritures. Il partage le cache, le quota et les annulations entre les processus sur le même hôte. Les vols HTTP restent propres au processus. Sur Render gratuit, les fichiers locaux peuvent disparaître lors d’un redéploiement ou redémarrage. Plusieurs instances isolées ne partagent ni cache ni quota.
 
@@ -239,3 +271,36 @@ Partie-2/
 │   ├── app.js                     # Carte, interactions et affichage
 │   └── styles.css                 # Mise en page
 ```
+
+## Conventions scientifiques et domaines de l’API
+
+| Route | Domaine d’entrée |
+| --- | --- |
+| `GET /api/v1/observation` | Date civile ISO `YYYY-MM-DD`, années 0002 à 9998. Latitude −90 à +90 et longitude −180 à +180, finies. |
+| `GET /api/v1/best-location` | Même domaine de dates et de coordonnées, rayon entier de 1 à 50 km. |
+| `POST /api/v1/best-location/cancel` | Identifiant de recherche UUID, sans date. |
+| `GET /api/v1/location` | Coordonnées finies dans les mêmes plages, sans date. |
+| `GET /api/v1/events` | `from` et `to` au format ISO dans les années 0002 à 9998, `0 ≤ to − from ≤ 730` jours, fuseau IANA reconnu. |
+
+Les routes `/` et `/health` ne prennent aucune date. Les entrées hors domaine des routes JSON donnent une erreur 400. Les dates acceptées par AstroLover ne garantissent pas la disponibilité des données amont. Open-Meteo demande jusqu’à huit jours par bloc et la recherche a besoin du jour choisi, du lendemain et des échantillons horaires qui couvrent la nuit. Le bulletin utilise uniquement les instants effectivement fournis. Le secours MET Compact couvre son propre horizon et reste limité au bulletin. Le calendrier conserve les horizons propres à chaque famille, dont la couverture JPL des passages rapprochés. Les réglages scientifiques doivent être finis. Le ciel dégagé et la qualité minimale sont compris entre 0 et 100, la durée minimale entre 1 et 25 heures, le crépuscule entre 0 et 90 degrés, la pénalité lunaire entre 0 et 1. La visibilité, le seuil de précipitations, la plage d’obscurité et l’espacement sont strictement positifs. Les paramètres UCB, de gain et d’homogénéité sont non négatifs.
+
+- Le cumul Open-Meteo horodaté à `t` couvre `[t − 1 h, t)`. Le JSON du bulletin expose `forecast.hours[].precipitation_mm` pour l’heure qui commence à l’instant de la ligne. Ainsi, ce champ provient du cumul horodaté une heure plus tard. Les nuages et la visibilité restent à leur instant d’origine. Si le cumul manque, la valeur et le score correspondant sont inconnus. [Documentation Open-Meteo](https://open-meteo.com/en/docs)
+- Les bornes journalières utilisent l’offset fourni par la réponse. Les instants solaires et météorologiques gardent leur valeur UTC et sont présentés avec le fuseau IANA. Les durées attendues et disponibles du score sont exprimées en secondes. Les horodatages natifs restent cohérents pendant les transitions d’une demi-heure comme à Lord Howe.
+- La recherche compare tous les points sur la même nuit physique en UTC, définie à l’origine. Une amélioration demande une couverture complète à l’origine et au point proposé. Un candidat dont le bulletin afficherait une nuit disjointe est écarté. Le résultat désigne le meilleur point évalué avec une couverture suffisante dans le budget de recherche.
+- Les classifications polaires reposent sur les éphémérides solaires. Un horaire isolé disponible reste visible. Hors ligne, un fuseau non confirmé porte une indication d’estimation ou de repli UTC. La carte et la recherche peuvent exploiter les coordonnées indépendamment de cette précision.
+
+## Fiabilité et confidentialité
+
+### Phase 4 — accessibilité et provenance
+
+Le bulletin expose les liens de provenance Open-Meteo et distingue les calculs locaux Astronomy Engine des données MET Norway. Les coordonnées peuvent être saisies au clavier (latitude −90…90, longitude −180…180) et sont normalisées à l’antiméridien ; le GPS et le géocodage automatique restent désactivés par défaut pour la publication. L’attribution des tuiles est configurable avec `MAP_ATTRIBUTION` lorsque `MAP_TILE_URL` est remplacée. Le calendrier conserve le focus lors de ses actualisations et le graphique fournit les valeurs avec leurs instants locaux et UTC aux lecteurs d’écran.
+
+La validation hors ligne de référence a été rejouée avec `Partie-2/.venv` (Python 3.13.5, Astronomy Engine 2.1.19) : 167 tests Python et 25 tests JavaScript réussissent. `pip check`, la syntaxe JavaScript, la compilation Python, Gunicorn et `git diff --check` réussissent également. Une vérification Firefox graphique et une mesure indépendante des contrastes restent à réaliser dans une session graphique ; elles ne sont pas déclarées validées ici.
+
+Les routes de bulletin et de recherche partagent une admission locale bornée à cinq traitements simultanés, laissant un thread de la configuration Gunicorn disponible pour les opérations légères. Une saturation temporaire répond 503 et les routes `/health` et d’annulation restent indépendantes de cette admission. Les appels MET refusent les corps dépassant 512 Kio avant décodage JSON. Open-Meteo et SpaceCatalog refusent les corps dépassant 2 Mio. Les transports HTTP utilisent des délais de connexion et de lecture bornés. La recherche possède une échéance coopérative de 30 secondes. Cette échéance n’est pas une garantie absolue contre un transport bloqué au niveau du système. Avec Requests, la limite de taille est contrôlée après réception du contenu par la bibliothèque. Une lecture progressive strictement bornée nécessiterait un transport streaming dédié.
+
+Les échéances de récupération Sunrise sont stockées dans une table séparée des corps et survivent à leur éviction. Les réponses 304 et les revalidations conditionnelles restent prises en charge. Open-Meteo reste la seule source du score et de la recherche. Compact est seulement un secours optionnel du bulletin et reste désactivé par défaut. Une réponse Open-Meteo enrichie sans aucune valeur nuageuse utilisable est maintenant considérée comme inutilisable pour le bulletin et peut activer ce secours lorsqu’il a été explicitement configuré.
+
+Les répertoires de caches sont créés en mode privé 0700. Les connexions SQLite utilisées par les caches sont fermées par contexte. Nominatim conserve le niveau de détail existant afin de préserver la compatibilité validée. Le géocodage reste optionnel et les coordonnées seules continuent de fonctionner.
+
+Le calendrier sépare la date d’observation, la semaine visible et le fuseau confirmé. Les réponses tardives sont rejetées par génération de requête. Les données expirées sont signalées comme telles et les couvertures partielles exposent leurs portions manquantes. Le graphique météo utilise les instants UTC reçus et une largeur proportionnelle à chaque intervalle observé. Les trous et les pas de six heures ne sont pas complétés artificiellement.

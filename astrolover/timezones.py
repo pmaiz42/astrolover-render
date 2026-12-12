@@ -54,7 +54,7 @@ def _nearby_zone(latitude, longitude):
         (project(latitude, longitude, (lat, lon)).distance_km, name)
         for lat, lon, name in _reference_points()
     )
-    if not ranked or ranked[0][0] > 250:
+    if not ranked or ranked[0][0] > 25:
         return None
     distance, name = ranked[0]
     # zone1970.tab lists representative locations, not political boundaries.
@@ -62,11 +62,6 @@ def _nearby_zone(latitude, longitude):
         ranked[1][0] - distance < 35 or distance > ranked[1][0] * 0.8
     ):
         return None
-    if distance > 25:
-        from astrolover.landmask import is_land
-
-        if not is_land(latitude, longitude):
-            return None
     return valid_zone(name)
 
 

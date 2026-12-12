@@ -13,6 +13,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import requests
+import logging
+from urllib.parse import urljoin, urlsplit
 
 from astrolover.met_cache import met_cache
 
@@ -23,7 +25,9 @@ USER_AGENT = (
 )
 FALLBACK_TTL = max(60, int(os.getenv("MET_NORWAY_DEFAULT_TTL", "21600")))
 _SESSIONS = local()
+LOG = logging.getLogger(__name__)
 _CACHE_HEADERS = ("Cache-Control", "Expires", "Last-Modified", "Date", "Age")
+MAX_RESPONSE_BYTES = 512 * 1024
 
 
 class LunarUnavailable(Exception):
@@ -34,10 +38,28 @@ class LunarUnavailable(Exception):
         self.expired = expired
 
 
-def _transport(url, params, headers):
+def _transport(url, params, headers, *, timeout=(3, 5), allow_redirects=False):
     if not hasattr(_SESSIONS, "session"):
         _SESSIONS.session = requests.Session()
-    return _SESSIONS.session.get(url, params=params, headers=headers, timeout=(3, 5))
+    return _SESSIONS.session.get(url, params=params, headers=headers, timeout=timeout, allow_redirects=allow_redirects)
+
+
+def _safe_transport(url, params, headers, *, timeout=(3, 5), max_redirects=2, before_request=None):
+    """Follow only bounded HTTPS redirects within the official MET host."""
+    request_url = url
+    for hop in range(max_redirects + 1):
+        if hop > 0 and before_request is not None:
+            before_request()
+        response = _transport(request_url, params, headers)
+        if response.status_code not in {301, 302, 303, 307, 308}:
+            return response
+        if hop >= max_redirects:
+            raise LunarUnavailable("too_many_redirects")
+        target = urlsplit(urljoin(request_url, response.headers.get("Location", "")))
+        if target.scheme != "https" or target.hostname != "api.met.no" or target.port not in (None, 443):
+            raise LunarUnavailable("redirect_not_allowed")
+        request_url = target.geturl()
+    raise LunarUnavailable("too_many_redirects")
 
 
 def _coordinate(value):
@@ -64,7 +86,7 @@ def _directive_seconds(value):
     return None
 
 
-def _freshness(headers, now):
+def _freshness(headers, now, *, fallback_ttl=FALLBACK_TTL):
     controls = dict(
         (name.strip().lower(), val.strip().strip('"'))
         for part in headers.get("Cache-Control", "").split(",")
@@ -85,7 +107,7 @@ def _freshness(headers, now):
         if origin_date is not None:
             until = min(until, now + max(0, expires - origin_date - age))
     else:
-        until = now + FALLBACK_TTL
+        until = now + fallback_ttl
     # Also respect the provider's explicit minimum interval between requests.
     fresh_until = now if "no-cache" in controls else until
     next_request = max(now + 1, expires or now, fresh_until)
@@ -151,6 +173,9 @@ def _moon_payload(payload: Any) -> dict[str, Any]:
 
 
 def _refresh(cache, key, params, entry):
+    gate = cache.gated_until(key)
+    if gate is not None:
+        raise LunarUnavailable("revalidation_deferred", retry_at=gate, expired=bool(entry))
     paused = cache.admit(key)
     if paused:
         raise LunarUnavailable(paused[1], retry_at=paused[0], expired=bool(entry))
@@ -158,7 +183,14 @@ def _refresh(cache, key, params, entry):
     if entry and _http_date(entry["headers"].get("Last-Modified")) is not None:
         headers["If-Modified-Since"] = entry["headers"]["Last-Modified"]
     try:
-        response = _transport(f"{API_ROOT}/moon", params, headers)
+        def count_redirect_request():
+            paused_again = cache.admit(key)
+            if paused_again:
+                raise LunarUnavailable(paused_again[1], retry_at=paused_again[0], expired=bool(entry))
+
+        response = _safe_transport(
+            f"{API_ROOT}/moon", params, headers, before_request=count_redirect_request
+        )
     except requests.RequestException as error:
         until = cache.clock() + 30
         cache.suspend(key, until, "network")
@@ -167,6 +199,10 @@ def _refresh(cache, key, params, entry):
         ) from error
     now = cache.clock()
     status = response.status_code
+    body = getattr(response, "content", b"")
+    if isinstance(body, (bytes, bytearray)) and len(body) > MAX_RESPONSE_BYTES:
+        cache.suspend(key, now + 60, "response_too_large")
+        raise LunarUnavailable("response_too_large", retry_at=now + 60, expired=bool(entry))
     new_headers = {
         name: response.headers[name]
         for name in (*_CACHE_HEADERS, "Vary")
@@ -186,6 +222,8 @@ def _refresh(cache, key, params, entry):
             }
             state = "cached"
         elif status in (200, 203):
+            if status == 203:
+                LOG.warning("MET Norway Sunrise API version deprecated (HTTP 203)")
             payload = _moon_payload(response.json())
             state = "fresh"
         else:
@@ -204,6 +242,7 @@ def _refresh(cache, key, params, entry):
         cache.suspend(scope, until, reason)
         raise LunarUnavailable(reason, retry_at=until, expired=bool(entry)) from error
     expires, next_request, store = _freshness(new_headers, now)
+    cache.remember_gate(key, next_request)
     if store:
         cache.put(
             key,

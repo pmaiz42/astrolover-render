@@ -7,10 +7,11 @@ import zlib
 from collections import OrderedDict
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from datetime import time as day_time
 from threading import Lock
 from time import monotonic, time
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from astrolover.quota_manager import database_path
@@ -18,6 +19,19 @@ from astrolover.sampling import coordinate_key
 
 STALE_RETENTION_SECONDS = 86400
 CACHE_SCHEMA = "best-match-weather-v1"
+
+
+def daily_boundary_date(value, payload, zone):
+    offset = payload.get("utc_offset_seconds")
+    if offset is not None and (type(offset) is not int or not -86400 < offset < 86400):
+        raise ValueError("Décalage quotidien Open-Meteo invalide.")
+    if isinstance(value, str):
+        return date.fromisoformat(value)
+    if offset is None:
+        # Older cached responses and offline fixtures can omit the offset.
+        return datetime.fromtimestamp(float(value), zone).date()
+    boundary = datetime.fromtimestamp(float(value), timezone.utc)
+    return (boundary + timedelta(seconds=offset)).date()
 
 
 @dataclass(frozen=True)
@@ -29,6 +43,11 @@ class CachedWeather:
 class WeatherCache:
     def __init__(self, path=None, *, clock=time):
         self.path = path or database_path()
+        Path(self.path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            os.chmod(Path(self.path).parent, 0o700)
+        except OSError:
+            pass
         self.clock = clock
         self.memory = OrderedDict()
         self.lock = Lock()
@@ -69,11 +88,7 @@ class WeatherCache:
             for value, boundary in zip(
                 payload["daily"]["time"], payload["daily"]["sunset"]
             ):
-                solar_day = (
-                    date.fromisoformat(value)
-                    if isinstance(value, str)
-                    else datetime.fromtimestamp(float(value), zone).date()
-                )
+                solar_day = daily_boundary_date(value, payload, zone)
                 if solar_day == day and boundary is not None:
                     sunset = float(boundary)
                     break

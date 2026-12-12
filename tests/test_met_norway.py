@@ -272,7 +272,8 @@ class MetNorwayTests(TestCase):
             return_value=response(headers={"Cache-Control": "no-store"}),
         ):
             self.moon()
-        with self.cache.connect() as db:
+        from contextlib import closing
+        with closing(self.cache.connect()) as db, db:
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM moon_cache").fetchone()[0], 0
             )

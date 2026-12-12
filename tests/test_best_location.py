@@ -160,7 +160,7 @@ class BestLocationSearchTests(TestCase):
             ),
         )
         result = search_best_location(
-            *self.origin,
+            78.2232, 15.6469,
             date(2026, 6, 21),
             5,
             forecast_provider=lambda locations, _day: tuple(
@@ -193,7 +193,7 @@ class BestLocationSearchTests(TestCase):
             is_day=tuple(daylight),
         )
         result = search_best_location(
-            *self.origin,
+            78.2232, 15.6469,
             night_date,
             5,
             forecast_provider=lambda locations, _day: tuple(

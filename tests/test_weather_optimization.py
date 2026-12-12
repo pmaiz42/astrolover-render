@@ -598,7 +598,8 @@ class WeatherTests(TestCase):
         self.assertEqual(
             client.post(url, query_string={"search_id": token}).status_code, 204
         )
-        with self.cache.connect() as db:
+        from contextlib import closing
+        with closing(self.cache.connect()) as db, db:
             first = db.execute(
                 "SELECT token,expires FROM cancelled_searches"
             ).fetchall()
@@ -606,7 +607,8 @@ class WeatherTests(TestCase):
         self.assertEqual(
             client.post(url, query_string={"search_id": token}).status_code, 204
         )
-        with self.cache.connect() as db:
+        from contextlib import closing
+        with closing(self.cache.connect()) as db, db:
             self.assertEqual(
                 db.execute("SELECT token,expires FROM cancelled_searches").fetchall(),
                 first,
@@ -745,7 +747,9 @@ class WeatherTests(TestCase):
             observation = build_observation(
                 *A, DAY, weather_provider=lambda *_: forecast
             )
-        evaluation = best_location._evaluate(project(*A, A), forecast, DAY, 50, 2)
+        evaluation = best_location._evaluate(
+            project(*A, A), forecast, (forecast.sunset, forecast.sunrise), 50, 2
+        )
         self.assertEqual(observation["recommendation"], evaluation["recommendation"])
 
     def test_missing_or_incompatible_units_produce_null_quality_input(self):

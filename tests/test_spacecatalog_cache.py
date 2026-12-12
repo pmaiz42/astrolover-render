@@ -221,6 +221,34 @@ class CalendarCacheTests(TestCase):
             self.assertEqual(dict(params)["from"], "2026-12-06T23:00:00+00:00")
             self.assertEqual(dict(params)["to"], "2026-12-13T23:00:00+00:00")
 
+    def test_optional_browser_window_reuses_only_already_fetched_utc_coverage(self):
+        adjacent = {"id": "adjacent", "kind": "moon", "title": "Full Moon",
+                    "time": "2026-12-13T23:30:00Z"}
+        with patch.object(space.requests, "get", return_value=response([adjacent])) as send:
+            regular = self.week()
+            data = space.fetch_events(D, D + timedelta(days=6), "Europe/Zurich",
+                                      browser_window=True)
+        self.assertEqual(send.call_count, 1)
+        self.assertNotIn("utc_window", regular)
+        self.assertEqual(data["events"], [])
+        result = format_api_response(data, D, D + timedelta(days=6), "Europe/Zurich")
+        window = result["utc_window"]
+        self.assertEqual(window["events"][0]["time"], "2026-12-13T23:30:00+00:00")
+        for family, ttl in space.TTLS.items():
+            self.assertEqual(window["coverage"][family][0][2], self.now + ttl)
+
+    def test_browser_window_never_promotes_partial_or_uncacheable_data(self):
+        for reply in (response(jpl={"covers_through": "2026-12-10"}),
+                      response(headers={"Cache-Control": "no-store"})):
+            with self.subTest(reply=reply.headers):
+                with TemporaryDirectory() as path:
+                    cache = CalendarCache(path, clock=lambda: self.now)
+                    with patch.object(space, "calendar_cache", return_value=cache), patch.object(
+                        space.requests, "get", return_value=reply
+                    ):
+                        result = space.fetch_events(D, D + timedelta(days=6), browser_window=True)
+                self.assertNotIn("utc_window", result)
+
     def test_threads_and_processes_coalesce_one_cold_request(self):
         def transport(*args, **kwargs):
             sleep(0.05)

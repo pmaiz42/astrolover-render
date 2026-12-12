@@ -13,6 +13,7 @@ import requests
 from astrolover.spacecatalog_cache import CalendarUnavailable, calendar_cache
 
 API_URL = "https://spacecatalog.org/api/v1/events"
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 KINDS = ("moon", "shower", "eclipse", "conjunction", "opposition", "elongation", "season", "flyby")
 FAMILIES = {
     "computed": tuple(kind for kind in KINDS if kind not in ("shower", "flyby")),
@@ -186,6 +187,10 @@ def _send(cache, start, end, kinds, validators, budget):
     now = cache.clock()
     headers = response.headers
     status = response.status_code
+    body = getattr(response, "content", b"")
+    if isinstance(body, (bytes, bytearray)) and len(body) > MAX_RESPONSE_BYTES:
+        cache.suspend(now + 60)
+        raise CalendarUnavailable("response_too_large")
     retry = headers.get("Retry-After")
     seconds = _seconds(retry)
     if status == 429 or retry and status >= 400:
@@ -279,7 +284,7 @@ def _retrieve(cache, namespace, families, start, end, prior, budget, records,
         raise recovery_error
 
 
-def _calendar(cache, start, end):
+def _calendar(cache, start, end, *, browser_window=False):
     namespace = json.dumps([API_URL, 1, FAMILIES, "json", LIMIT], sort_keys=True)
     records = {family: [] for family in FAMILIES}
 
@@ -384,8 +389,30 @@ def _calendar(cache, start, end):
     latest = max(sources, key=lambda item: item["fetched_at"], default={})
     orbital = max((item for item in sources if item["close_approaches"] is not None),
                   key=lambda item: item["fetched_at"], default={}).get("close_approaches")
+    window = {}
+    if browser_window and status == "complete" and reusable:
+        left, right = start - 2 * 86400, end + 2 * 86400
+        window = {"coverage": {}, "events": {}}
+        for family, rows in records.items():
+            spans = []
+            for row in sorted(rows, key=lambda item: item["fetched"], reverse=True):
+                if not row.get("reusable", True) or row["expires"] <= now:
+                    continue
+                for a, b in row["spans"]:
+                    if max(a, left) >= min(b, right):
+                        continue
+                    segments = list(_missing(max(a, left), min(b, right),
+                                             [(x, y) for x, y, _ in spans]))
+                    spans.extend([x, y, row["expires"]] for x, y in segments)
+                    for event in row["events"]:
+                        instant = _instant(event["time"])
+                        if any(x <= instant < y for x, y in segments):
+                            window["events"].setdefault(_identity(event), event)
+            window["coverage"][family] = spans
+        window["events"] = sorted(window["events"].values(), key=lambda event: _instant(event["time"]))
     return {
         "events": sorted(events.values(), key=lambda event: (_instant(event["time"]), str(_identity(event)))),
+        **({"utc_window": window} if window else {}),
         "release": latest.get("release"), "attribution": latest.get("attribution"),
         "meta": {"close_approaches": orbital},
         "calendar": {"status": status, "source": "live" if any_live else "cache" if sources else None,
@@ -394,11 +421,11 @@ def _calendar(cache, start, end):
     }
 
 
-def fetch_events(start_date: date, end_date: date, timezone_name: str = "UTC"):
+def fetch_events(start_date: date, end_date: date, timezone_name: str = "UTC", *, browser_window=False):
     zone = ZoneInfo(timezone_name)
     start = _unix(start_date, zone)
     end = _unix(end_date + timedelta(days=1), zone)
     try:
-        return _calendar(calendar_cache(), start, end)
+        return _calendar(calendar_cache(), start, end, browser_window=browser_window)
     except (sqlite3.Error, OSError, ValueError) as error:
         raise CalendarUnavailable("coordination") from error

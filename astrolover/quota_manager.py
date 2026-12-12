@@ -1,5 +1,6 @@
 """Atomic rolling Open-Meteo budgets, shared by workers on one host."""
 
+import logging
 import math
 import os
 import re
@@ -10,6 +11,8 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from tempfile import gettempdir
 from time import time
+
+LOG = logging.getLogger(__name__)
 
 WINDOWS = (
     ("MINUTE", 60, 450),
@@ -139,6 +142,7 @@ class QuotaManager:
             db.execute("BEGIN IMMEDIATE")
             pause = db.execute("SELECT until FROM quota_pause WHERE id=1").fetchone()
             if pause and pause[0] > now:
+                LOG.debug("open_meteo local_suspension until=%s", pause[0])
                 raise QuotaUnavailable(math.ceil(pause[0] - now))
             db.execute(
                 "DELETE FROM quota_attempts WHERE at <= ?", (now - WINDOWS[-1][1],)
@@ -168,6 +172,7 @@ class QuotaManager:
             if not granted or (granted != locations and not allow_partial):
                 needed = (1 if allow_partial else locations) * per_location
                 resets = [reset for reset, balance in balances if balance < needed]
+                LOG.debug("open_meteo %s", "known_upstream_budget" if resets else "local_budget")
                 raise QuotaUnavailable(math.ceil(max(resets) - now) if resets else None)
             units = granted * per_location
             cursor = db.execute(
@@ -273,6 +278,7 @@ class QuotaManager:
             db.execute(
                 "INSERT OR REPLACE INTO quota_pause VALUES (1,?,?)", (until, strikes)
             )
+        LOG.warning("open_meteo upstream_http_429 until=%s", until)
         return QuotaUnavailable(math.ceil(until - now))
 
 

@@ -1,3 +1,6 @@
+import os
+os.environ.setdefault("NOMINATIM_AUTO_ENABLED", "1")
+
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
