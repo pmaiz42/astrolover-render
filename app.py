@@ -15,7 +15,13 @@ from astrolover.best_location import (
     MIN_SEARCH_RADIUS_KM,
     search_best_location,
 )
-from astrolover.events import KNOWN_NAMES, KNOWN_PLANETS, format_api_response
+from astrolover.events import (
+    KNOWN_NAMES,
+    KNOWN_PLANETS,
+    SHORT_EVENT_DESCRIPTIONS,
+    format_api_response,
+)
+from astrolover.lunar_observation import civil_moon_phase
 from astrolover.nominatim_cache import GeocodeUnavailable
 from astrolover.providers.nominatim import nominatim_enabled, reverse_geocode
 from astrolover.providers.open_meteo import stores
@@ -59,6 +65,7 @@ def index():
     return render_template(
         "index.html", localized_event_names=list(KNOWN_NAMES.values()),
         localized_planet_names=list(KNOWN_PLANETS.values()),
+        short_event_descriptions=SHORT_EVENT_DESCRIPTIONS,
         map_tile_url=tile_url,
         map_attribution=map_attribution,
         geocode_enabled=os.getenv("NOMINATIM_AUTO_ENABLED", "0").strip().lower() in {"1", "true", "yes"},
@@ -188,6 +195,26 @@ def location():
             app.logger.warning("Géocodage indisponible (%s)", error.reason)
         return jsonify({"error": "Le nom du lieu est temporairement indisponible."}), 503
     return jsonify(result)
+
+
+@app.get("/api/v1/lunar-phases")
+def weekly_lunar_phases():
+    try:
+        start = _night_date(request.args["from"])
+        zone = ZoneInfo(request.args["timezone"])
+        days = [start + timedelta(days=offset) for offset in range(7)]
+        _night_date(days[-1].isoformat())
+    except (KeyError, ValueError, ZoneInfoNotFoundError) as error:
+        return jsonify({"error": f"Paramètres invalides : {error}"}), 400
+
+    phases = {}
+    for day in days:
+        angle, fraction = civil_moon_phase(day, zone)
+        phases[day.isoformat()] = {
+            "phase_value": angle,
+            "illuminated_fraction": fraction,
+        }
+    return jsonify({"phases": phases})
 
 
 @app.get("/api/v1/events")

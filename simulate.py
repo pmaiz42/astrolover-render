@@ -6,6 +6,12 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Response, jsonify, request
 
+from zoneinfo import ZoneInfo
+
+from astrolover.events import EVENT_TYPES
+from astrolover.lunar_observation import lunar_observation
+from astrolover.service import _phase_description
+
 import app as module
 from app import app
 
@@ -22,7 +28,7 @@ def offline():
         calls.append((path, request.args.to_dict()))
     if path == "/favicon.ico":
         return "", 204
-    if path == "/" or path.startswith("/static/"):
+    if path in ("/", "/api/v1/lunar-phases") or path.startswith("/static/"):
         return None
     if path.startswith('/tiles/'):
         return Response(TILE, mimetype="image/svg+xml")
@@ -35,10 +41,12 @@ def offline():
         hours = [dict(time=stamp(17+i),time_utc=stamp(17+i),clear_sky=100-cloud,cloud_cover=cloud,relative_humidity=65)
                  for i,cloud in zip(([0,1,2,3,9,15] if met else range(14)), [20,35,45,18,0,37,71,88,95,73,46,35,22,15])]
         provider = 'https://api.met.no/' if met else 'https://open-meteo.com/'
+        moon = lunar_observation(float(request.args["lat"]), float(request.args["lon"]),
+                                 day.date(), ZoneInfo("Europe/Zurich"))
+        moon["phase"] = _phase_description(moon["phase_value"])
         return jsonify(timezone='Europe/Zurich', timezone_source='open_meteo',
             night=dict(sunset=stamp(16),sunrise=stamp(31),status='normal',source='local'),
-            moon=dict(phase='Premier croissant',icon='🌒',moonrise=[stamp(11)],moonset=[stamp(20)],
-                      moonrise_status='available',moonset_status='available',source='local',phase_source='local'),
+            moon=moon,
             forecast=dict(status='unavailable' if error else 'partial' if met else 'complete',
                           source='open_meteo' if error else scenario,hours=[] if error else hours,
                           available_hours=len(hours),sample_steps_seconds=[3600,21600],age_seconds=60,
@@ -51,7 +59,7 @@ def offline():
         if scenario == 'erreur':
             return jsonify(error='Indisponible'),503
         start=datetime.fromisoformat(request.args['from']).replace(tzinfo=timezone.utc)
-        return jsonify(events=[dict(id='fixture',type='meteor_shower',name='Géminides',description='Maximum simulé de la pluie de météores des Géminides.',date=start.date().isoformat(),time=(start+timedelta(hours=20)).isoformat())],
+        return jsonify(events=[dict(id='fixture',type='meteor_shower',name='Géminides',icon=EVENT_TYPES['shower']['icon'],description='Maximum simulé de la pluie de météores des Géminides.',date=start.date().isoformat(),time=(start+timedelta(hours=20)).isoformat())],
                        attribution=dict(name='SpaceCatalog',url='https://spacecatalog.org/'))
     if path == "/api/v1/location":
         time.sleep(0.55)

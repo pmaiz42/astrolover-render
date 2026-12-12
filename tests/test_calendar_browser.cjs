@@ -9,7 +9,7 @@ const script = source.slice(0, startup) + `
   if (!globalThis.useRealObservation) loadObservation = () => globalThis.observation();
   renderObservation = data => globalThis.rendered.push(data.marker);
   globalThis.app = { selectDate, changeWeek, loadWeekEvents, updateTimezone,
-    loadObservation, utcMidnight, searchBestLocation, renderChart, formatLunarEvent };
+    loadObservation, utcMidnight, searchBestLocation, renderChart, lunarEventFallback, renderLunarPhase, renderSkyTimes };
 })();`;
 const later = () => {
   let resolve, reject;
@@ -19,19 +19,31 @@ const later = () => {
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function browser({useRealObservation = false} = {}) {
-  const elements = new Map(), handlers = {}, timers = new Map(), lookups = [], bulletins = [], searches = [], rendered = [];
+  const elements = new Map(), handlers = {}, timers = new Map(), lookups = [], phaseLookups = [], bulletins = [], searches = [], rendered = [];
   let nextTimer = 0, now = 0, observations = 0;
   function element() {
     return {
       children: [], value: "5", dataset: {localizedNames: "[]", localizedPlanets: "[]"},
       style: {setProperty() {}}, classList: {add() {}, toggle() {}},
       addEventListener(name, fn) { this[name] = fn; },
-      setAttribute() {}, replaceChildren() { this.children = []; }, append(...items) { this.children.push(...items); }, appendChild(item) { this.children.push(item); },
+      setAttribute(name, value) { this[name] = value; }, replaceChildren(...items) { this.children = items; }, append(...items) { this.children.push(...items); }, appendChild(item) { this.children.push(item); },
     };
   }
   const document = {
     querySelector(s) { if (!elements.has(s)) elements.set(s, element()); return elements.get(s); },
-    createElement: element, addEventListener() {},
+    createElement(tag) {
+      const result = element();
+      if (tag === "canvas") {
+        const commands = [];
+        result.commands = commands;
+        result.getContext = () => ({
+          arc(...args) { commands.push(args); },
+          ellipse(...args) { commands.push(args); },
+          beginPath() {}, closePath() {}, lineTo() {}, fill() {}, stroke() {},
+        });
+      }
+      return result;
+    }, addEventListener() {},
     getElementById(id) { return this.querySelector("#" + id); },
   };
   const map = {on(n, fn) { handlers[n] = fn; }, setView() { return this; }, getZoom() { return 8; }, getCenter() { return {lng: 6.1}; }};
@@ -45,6 +57,11 @@ function browser({useRealObservation = false} = {}) {
     clearTimeout(id) { timers.delete(id); },
     observation() { observations += 1; return Promise.resolve(true); },
     async fetch(url, options) {
+      if (url.startsWith("/api/v1/lunar-phases?")) {
+        const pending = later();
+        phaseLookups.push({url, pending});
+        return pending.promise;
+      }
       if (url.startsWith("/api/v1/events?")) {
         const pending = later();
         lookups.push({url, pending});
@@ -65,7 +82,7 @@ function browser({useRealObservation = false} = {}) {
   };
   runInNewContext(script, context);
   return {
-    ...context, lookups, bulletins, searches, get observations() { return observations; },
+    ...context, lookups, phaseLookups, bulletins, searches, get observations() { return observations; },
     click(lat, lng) { return handlers.click({latlng: {lat, lng}}); },
     label() { return document.querySelector("#place-name").textContent; },
     async advance(ms) {
@@ -106,6 +123,26 @@ test("calendar requests are shared within a week and the current zone rejects ob
   assert.match(ui.document.querySelector("#calendar-status").textContent, /partielle/);
   ui.app.selectDate("2026-12-13");
   assert.equal(ui.lookups.length, 2);
+});
+
+test("calendar days show only event emojis and expose every event name", async () => {
+  const ui = browser();
+  ui.app.selectDate("2026-12-12");
+  const events = [
+    {name: "Géminides", icon: "☄️"},
+    {name: "Pleine Lune", icon: "🌕"},
+    {name: "Solstice de décembre", icon: "☀️"},
+  ];
+  ui.lookups[0].pending.resolve(fixture(events.map(event => ({...event, date: "2026-12-12"}))));
+  await flush();
+  const day = ui.document.querySelector("#calendar-days").children.find(cell => cell.dataset.calendarDate === "2026-12-12");
+  const icons = day.children[1].children;
+  assert.deepEqual(icons.map(icon => icon.textContent), events.map(event => event.icon));
+  assert.deepEqual(icons.map(icon => icon.title), events.map(event => event.name));
+  for (const {name} of events) {
+    assert.ok(day["aria-label"].includes(name));
+    assert.ok(day.title.includes(name));
+  }
 });
 
 test("calendar transport failure does not stop date selection from refreshing the bulletin", async () => {
@@ -268,7 +305,44 @@ test("Open-Meteo chart shows the native half-hour label and only known precipita
 test("lunar times distinguish a crossing, a civil day without one, and a failed calculation", () => {
   const ui = browser();
   ui.app.updateTimezone("Europe/Zurich", { adjustDate: false });
-  assert.equal(ui.app.formatLunarEvent(["2026-12-12T09:53:56Z"], "available"), "10:53");
-  assert.equal(ui.app.formatLunarEvent([], "no_event"), "Aucun pendant cette journée");
-  assert.equal(ui.app.formatLunarEvent([], "unavailable"), "Calcul indisponible");
+  ui.app.renderSkyTimes("moonrise", ["2026-12-12T09:53:56Z"], "");
+  assert.equal(ui.document.getElementById("moonrise").children[0].children[0].textContent, "10:53");
+  assert.equal(ui.app.lunarEventFallback("no_event"), "Aucun pendant cette journée");
+  assert.equal(ui.app.lunarEventFallback("unavailable"), "Calcul indisponible");
+});
+
+
+test("weekly phases survive event failures, are reused per zone, and agree with the selected card", async () => {
+  const ui = browser();
+  ui.app.updateTimezone("Pacific/Kiritimati", {adjustDate: false});
+  ui.app.selectDate("2026-12-12");
+  assert.equal(ui.phaseLookups.length, 1);
+  const phase = {phase_value: 36, illuminated_fraction: .101, phase: "Premier croissant"};
+  ui.phaseLookups[0].pending.resolve({ok: true, json: async () => ({phases: {"2026-12-12": phase}})});
+  ui.lookups[0].pending.resolve({ok: false});
+  await flush();
+  ui.app.renderLunarPhase(phase);
+  const date = ui.document.querySelector("#calendar-days").children.find(day => day.dataset.calendarDate === "2026-12-12");
+  assert.doesNotMatch(date["aria-label"], /%/);
+  const [weekday, calendarPhase, dayNumber] = date.children[0].children;
+  assert.equal(weekday.className, "calendar-weekday");
+  assert.equal(dayNumber.className, "calendar-date");
+  assert.equal(calendarPhase.children.length, 1);
+  assert.match(ui.document.querySelector("#moon-illumination").textContent, /10\s*%/);
+  assert.deepEqual(calendarPhase.children[0].commands, ui.document.querySelector("#moon-disc").children[0].commands);
+  ui.app.selectDate("2026-12-11");
+  assert.equal(ui.phaseLookups.length, 1);
+  ui.app.updateTimezone("Asia/Kathmandu", {adjustDate: false});
+  assert.equal(ui.phaseLookups.length, 2);
+  ui.app.updateTimezone("Pacific/Kiritimati", {adjustDate: false});
+  assert.equal(ui.phaseLookups.length, 2);
+});
+
+test("the solar and lunar cards format the civil date of each individual event", () => {
+  const ui = browser();
+  ui.app.updateTimezone("Europe/Zurich", {adjustDate: false});
+  ui.app.renderSkyTimes("sunrise", ["2026-12-12T23:15:00Z"], "");
+  const event = ui.document.getElementById("sunrise").children[0];
+  assert.equal(event.dateTime, "2026-12-12T23:15:00Z");
+  assert.deepEqual(event.children.map(part => part.textContent), ["00:15", "13 déc. 2026"]);
 });

@@ -6,13 +6,13 @@ Ce README décrit la mise en œuvre dans `Partie-2/`. Le projet TP3 comporte aus
 
 ## Fonctionnalités
 
-- Carte interactive centrée par défaut sur Genève, avec fond OpenStreetMap et sélection possible partout sur Terre. Sur ordinateur, les colonnes sont de même largeur et suivent une grille commune. La carte et le volet météo partagent la hauteur disponible. Sur une fenêtre étroite, les colonnes s’empilent et la page peut défiler.
+- Carte interactive centrée par défaut sur Genève, avec fond OpenStreetMap et sélection possible partout sur Terre.
 - Lieu initial fixé à Genève (46.2044, 6.1432). Sélection d’un autre lieu par clic sur la carte.
 - Choix de la date de début de la nuit. La nuit va du coucher du Soleil ce jour-là au lever du Soleil le lendemain, dans le fuseau horaire déterminé par Open-Meteo pour le lieu.
-- Graphique horaire de ciel dégagé, état de complétude des prévisions et événements lunaires.
+- Graphique horaire de ciel dégagé, état de complétude des prévisions.
 - Créneau recommandé à partir de la couverture nuageuse prévue. L’application ne garantit pas la visibilité des étoiles.
 - Recherche automatique d’un meilleur emplacement terrestre dans un rayon de 1 à 50 km, avec aperçu circulaire sur la carte, comparaison météo et retour au lieu initial.
-- Calendrier astronomique hebdomadaire avec sélection de date et résumé des événements en français.
+- Calendrier astronomique hebdomadaire avec sélection de date, disque de phase lunaire et emojis d’événements pour chaque jour. Le détail des événements est dans la carte Événements spéciaux.
 - API JSON pour consulter les données associées à un lieu et une date.
 
 ## Installation et lancement
@@ -65,10 +65,30 @@ La [réponse de Genève conservée](tests/fixtures/met_locationforecast_geneva.j
 
 1. Choisir une date en cliquant sur un jour du calendrier à droite, ou utiliser **Aujourd’hui**.
 2. Cliquer sur la carte pour choisir un lieu.
-3. Lire les horaires du Soleil, le graphique de ciel dégagé, la recommandation et les informations lunaires.
+3. Lire les cartes Soleil, Phase lunaire, Événements spéciaux et Lune sous le calendrier. Les horaires sont accompagnés de leur date locale. Le graphique de ciel dégagé et la recommandation restent à gauche.
 4. Dans **Rechercher un meilleur endroit**, choisir un rayon puis lancer la recherche. Le cercle bleu montre la zone analysée; le curseur ne déclenche aucune requête météo. Une recherche en cours est annulée si le lieu, la date ou le rayon change.
 5. Si un meilleur point est trouvé, AstroLover le sélectionne et actualise les données sans changer la date. Le bulletin météo groupé de la recherche est réutilisé pour éviter une requête Forecast redondante. Le bouton **Retour au lieu initial** restaure le point de départ.
 6. Utiliser le lien **Voir l’API JSON** pour ouvrir la réponse correspondant au lieu et à la date affichés.
+
+## Disposition du tableau de bord
+
+Sur ordinateur, les deux colonnes principales sont de même largeur. La grille utilise la hauteur utile de la fenêtre (`100dvh`, marges extérieures déduites) et se recalcule au redimensionnement sans recharger. Les espacements, marges et arrondis sont de 12 px.
+
+| Groupe | Cartes de même hauteur |
+| --- | --- |
+| A | Lieu choisi, Date choisie, Soleil, Lune |
+| B | Créneau conseillé, Événements astronomiques (calendrier) |
+| C | Phase lunaire, Événements spéciaux |
+
+Sous le calendrier, Soleil et Événements spéciaux se partagent la hauteur en 60/40 à gauche, Phase lunaire et Lune en 40/60 à droite. Les deux sous-colonnes sont égales et la gouttière de 12 px est déduite avant le partage. Soleil et Lune présentent coucher et lever avec les mêmes conventions d’icônes et de dates locales. Les horaires de la Lune couvrent la journée civile locale et distinguent horaire disponible, absence d’événement et calcul indisponible. La carte Phase lunaire affiche le disque, le nom complet, l’illumination et « À midi local ». Le disque du jour sélectionné correspond à celui du calendrier. Le pourcentage d’illumination est affiché uniquement dans la carte Phase lunaire.
+
+Chaque case aligne le jour abrégé à gauche, le disque exactement au centre et le numéro du jour à droite. Les retraits latéraux sont symétriques et atteignent 8 px selon la largeur de la case. Sous cette ligne, les événements sont représentés par des emojis centrés et espacés, qui peuvent passer à la ligne. Leur taille s’adapte à la largeur de la fenêtre. Leurs noms restent disponibles au survol et aux lecteurs d’écran. Si la largeur devient insuffisante, le défilement horizontal reste limité au calendrier.
+
+La carte Événements spéciaux affiche un titre court en français et en gras pour chaque événement, puis une description plus petite sur la ligne suivante. Les descriptions prédéfinies sont condensées avec leurs précautions scientifiques. Les textes de l’API restent disponibles dans le JSON des événements et les contenus longs défilent dans la carte.
+
+La météo commence sous le Créneau conseillé. Ouverte, elle occupe la moitié de la zone inférieure gauche après réservation du pied de page et de sa gouttière. L’autre moitié reste libre. Le graphique garde sa largeur et les barres conservent leurs proportions relatives. Fermé, le volet montre son seul en-tête. Leaflet utilise l’espace restant à droite et s’ajuste à sa taille.
+
+À surface utile constante, les changements de contenu et l’état de la météo laissent les autres blocs en place, y compris le pied et l’emplacement du lien JSON. Les neuf titres de bloc partagent la même typographie et restent visibles en haut à gauche à 12 px des bords, y compris le titre du volet météo pendant son défilement. Dans Créneau conseillé, le bouton de recherche est aligné avec le curseur du rayon aux cinq tailles de bureau et placé à 12 px des bords droit et inférieur. Les commandes restent visibles et les explications longues défilent séparément. Les textes longs défilent à l’intérieur de leur carte. Si la fenêtre est étroite, les colonnes s’empilent. Si la hauteur disponible est insuffisante, le défilement vertical de la page conserve l’accès au contenu. [Guide de stabilité](tests/layout-stability.md)
 
 ## Sources de données
 
@@ -182,6 +202,10 @@ Le client calendrier peut demander `utc_window=1` à la route AstroLover. Une r�
 - `SPACECATALOG_REQUESTS_PER_MINUTE` peut abaisser le plafond local de 40 envois par minute. Le verrou partagé limite à un seul transport actif et la suspension amont est partagée. Ce mécanisme coordonne les workers d’une même instance. Le quota externe peut aussi être consommé par d’autres clients partageant la sortie réseau.
 - Si un bloc groupé atteint 500 résultats ou ne permet pas d’établir la couverture JPL de la fenêtre consultée, les passages rapprochés sont redemandés sur cette seule fenêtre. En cas de troncature, les autres catégories sont récupérées séparément. La subdivision temporelle est limitée à deux niveaux, et un chargement à douze départs. Les jours hors couverture JPL restent inconnus. Les réponses réelles de décembre 2026 indiquent une borne supérieure JPL, ce qui laisse la couverture partielle tant que la borne inférieure manque. Aucun chargement de calendrier ne conditionne l’affichage du bulletin ni la fin de la recherche.
 
+### `GET /api/v1/lunar-phases`
+
+Paramètres requis `from` (première date visible, au format ISO) et `timezone` (fuseau IANA). La réponse contient exactement sept dates dans `phases`, avec `phase_value` en degrés et `illuminated_fraction` entre 0 et 1, calculées à midi local par Astronomy Engine. Une valeur indisponible est représentée par `null`. La route ne calcule pas les levers et couchers et ne consulte aucun fournisseur. Le navigateur réutilise les phases par première date visible et fuseau IANA dans un cache borné à 24 entrées, indépendamment du calendrier des événements. La carte Phase lunaire emploie le même calcul de midi local et le même rendu que le calendrier.
+
 ## Qualité d’observation
 
 La qualité horaire est `Q = 100 × C × V × P × D × M`. Les facteurs par défaut sont la fraction de ciel dégagé, `min(1, √(visibilité_km / 20))`, un veto à partir de 0,1 mm de précipitations, `clamp((-altitude_soleil − 6) / 12, 0, 1)` et `1 − 0,25 × fraction_lune × max(0, sin(altitude_lune))`. Astronomy Engine calcule les altitudes topocentriques et la fraction éclairée localement. Les couches nuageuses sont conservées pour analyse et le score utilise la couverture totale.
@@ -221,7 +245,20 @@ Les prévisions valides sont partagées entre le bulletin et la recherche. Les l
 
 ## Validation hors ligne
 
-Depuis `Partie-2`, exécuter `python -m unittest discover -s tests`. Avec SciPy installé pour la comparaison uniquement, exécuter `PYTHONPATH=. python tests/benchmark_search.py` pour comparer grille historique, FPS, triangulation barycentrique et GP sur des champs synthétiques à graine fixe. `PYTHONPATH=. python tests/benchmark_pipeline.py` mesure les recherches de bout en bout avec les sources antérieures du commit `aa60beb` et une latence simulée de 20 ms par appel. Le regret mesure l’écart au meilleur point du réservoir discret, en heures équivalentes.
+Depuis `Partie-2`, exécuter `python -m unittest discover -s tests` pour Python et `node --test tests/*.cjs` pour JavaScript. Les tests cartographiques vérifient les requêtes hebdomadaires d’événements et de phases, l’indépendance du réglage du rayon et le fonctionnement du calendrier sans Leaflet.
+
+| Contrôle final | Résultat |
+| --- | --- |
+| Python | 165 tests et 196 sous-tests réussis |
+| JavaScript | 30 tests réussis |
+| Firefox `--desktop-fit` | 70 contrôles et 630 vérifications de titres réussis |
+| Firefox responsive sans interface | 576 contrôles réussis |
+| Firefox responsive avec interface | 600 contrôles réussis, dont 24 en fenêtre maximisée |
+| Intégrité de `Partie-1` | 65 fichiers identiques à `22ad312`, octets et modes Git compris |
+
+Les deux bancs responsive ont mesuré des largeurs de contenu effectives de 320, 360 et 480 px. Le banc relève la taille initiale de Leaflet, puis observe ses invalidations lors des changements de taille. [Scénarios et critères](tests/layout-stability.md)
+
+Avec SciPy installé pour la comparaison uniquement, exécuter `PYTHONPATH=. python tests/benchmark_search.py` pour comparer grille historique, FPS, triangulation barycentrique et GP sur des champs synthétiques à graine fixe. `PYTHONPATH=. python tests/benchmark_pipeline.py` mesure les recherches de bout en bout avec les sources antérieures du commit `aa60beb` et une latence simulée de 20 ms par appel. Le regret mesure l’écart au meilleur point du réservoir discret, en heures équivalentes.
 
 ### Mesures locales
 
@@ -280,6 +317,7 @@ Partie-2/
 | `GET /api/v1/best-location` | Même domaine de dates et de coordonnées, rayon entier de 1 à 50 km. |
 | `POST /api/v1/best-location/cancel` | Identifiant de recherche UUID, sans date. |
 | `GET /api/v1/location` | Coordonnées finies dans les mêmes plages, sans date. |
+| `GET /api/v1/lunar-phases` | `from` au format ISO, les sept dates dans les années 0002 à 9998, `timezone` IANA reconnu. |
 | `GET /api/v1/events` | `from` et `to` au format ISO dans les années 0002 à 9998, `0 ≤ to − from ≤ 730` jours, fuseau IANA reconnu. |
 
 Les routes `/` et `/health` ne prennent aucune date. Les entrées hors domaine des routes JSON donnent une erreur 400. Les dates acceptées par AstroLover ne garantissent pas la disponibilité des données amont. Open-Meteo demande jusqu’à huit jours par bloc et la recherche a besoin du jour choisi, du lendemain et des échantillons horaires qui couvrent la nuit. Le bulletin utilise uniquement les instants effectivement fournis. Le secours MET Compact couvre son propre horizon et reste limité au bulletin. Le calendrier conserve les horizons propres à chaque famille, dont la couverture JPL des passages rapprochés. Les réglages scientifiques doivent être finis. Le ciel dégagé et la qualité minimale sont compris entre 0 et 100, la durée minimale entre 1 et 25 heures, le crépuscule entre 0 et 90 degrés, la pénalité lunaire entre 0 et 1. La visibilité, le seuil de précipitations, la plage d’obscurité et l’espacement sont strictement positifs. Les paramètres UCB, de gain et d’homogénéité sont non négatifs.
@@ -291,11 +329,11 @@ Les routes `/` et `/health` ne prennent aucune date. Les entrées hors domaine d
 
 ## Fiabilité et confidentialité
 
-### Phase 4 — accessibilité et provenance
+### Accessibilité et provenance
 
 Le bulletin expose les liens de provenance Open-Meteo et distingue les calculs locaux Astronomy Engine des données MET Norway. Le déplacement de la carte au clavier utilise les commandes natives de Leaflet. Les longitudes restent normalisées à l’antiméridien et le géocodage est désactivé par défaut. L’attribution des tuiles est configurable avec `MAP_ATTRIBUTION` lorsque `MAP_TILE_URL` est remplacée. Le calendrier conserve le focus lors de ses actualisations et le graphique fournit les valeurs avec leurs instants locaux et UTC aux lecteurs d’écran.
 
-La validation hors ligne de référence a été rejouée avec `Partie-2/.venv` (Python 3.13.5, Astronomy Engine 2.1.19) : 167 tests Python et 25 tests JavaScript réussissent. `pip check`, la syntaxe JavaScript, la compilation Python, Gunicorn et `git diff --check` réussissent également. Une vérification Firefox graphique et une mesure indépendante des contrastes restent à réaliser dans une session graphique ; elles ne sont pas déclarées validées ici.
+La sauvegarde stable GitLab `22ad312` et son miroir GitHub `e2dfe86` ont pour référence 163 tests Python, 193 sous-tests et 27 tests JavaScript. Ces chiffres décrivent la sauvegarde historique. Le bilan de la version actuelle figure dans la section de validation hors ligne.
 
 Les routes de bulletin et de recherche partagent une admission locale bornée à cinq traitements simultanés, laissant un thread de la configuration Gunicorn disponible pour les opérations légères. Une saturation temporaire répond 503 et les routes `/health` et d’annulation restent indépendantes de cette admission. Les appels MET refusent les corps dépassant 512 Kio avant décodage JSON. Open-Meteo et SpaceCatalog refusent les corps dépassant 2 Mio. Les transports HTTP utilisent des délais de connexion et de lecture bornés. La recherche possède une échéance coopérative de 30 secondes. Cette échéance n’est pas une garantie absolue contre un transport bloqué au niveau du système. Avec Requests, la limite de taille est contrôlée après réception du contenu par la bibliothèque. Une lecture progressive strictement bornée nécessiterait un transport streaming dédié.
 
@@ -307,7 +345,7 @@ Le calendrier sépare la date d’observation, la semaine visible et le fuseau c
 
 ### Démonstration hors ligne
 
-Depuis `Partie-2`, avec l’environnement Python d’AstroLover activé, lancer `ASTRO_SIM_LOCATION=long python simulate.py`. Ouvrir ensuite <http://127.0.0.1:5050> dans Firefox et sélectionner un point sur la carte. Les tuiles et les réponses des API sont servies localement. `ASTRO_SIM_LOCATION` accepte `court`, `long`, `off` ou `error`. `ASTRO_SIM_WEATHER` accepte `open_meteo`, `met_norway` ou `erreur`. Pour rejouer les redimensionnements successifs sans rechargement, lancer `PYTHONPATH=. python tests/check_firefox_layout.py`. Ajouter `--headed` pour vérifier les fenêtres Firefox avec leurs barres visibles, en mode normal et maximisé. Les mesures et captures sont écrites sous `/tmp/astrolover-responsive-*`.
+Depuis `Partie-2`, avec l’environnement Python d’AstroLover activé, lancer `ASTRO_SIM_LOCATION=long python simulate.py`. Ouvrir ensuite <http://127.0.0.1:5050> dans Firefox et sélectionner un point sur la carte. Les tuiles et les réponses des API sont servies localement. L’événement fictif des Géminides porte l’emoji ☄️ de sa catégorie, comme dans les réponses de production. Les phases hebdomadaires utilisent le calcul Astronomy Engine réel sur la machine. `ASTRO_SIM_LOCATION` accepte `court`, `long`, `off` ou `error`. `ASTRO_SIM_WEATHER` accepte `open_meteo`, `met_norway` ou `erreur`. Pour rejouer les redimensionnements successifs sans rechargement, lancer `PYTHONPATH=. python tests/check_firefox_layout.py`. Ajouter `--headed` pour vérifier les fenêtres Firefox avec leurs barres visibles, en mode normal et maximisé. Les mesures et captures sont écrites sous `/tmp/astrolover-responsive-*`. Pour vérifier le budget du tableau de bord sur les cinq tailles utiles de référence, lancer `PYTHONPATH=. python tests/check_firefox_layout.py --desktop-fit`. Ce mode sans interface graphique compte 70 contrôles de mise en page et 630 vérifications de titres. Il contrôle le débordement du document, la stabilité des rectangles et la visibilité du bas de la carte, des crédits et du lien JSON dans les états de référence. [Scénarios et critères](tests/layout-stability.md)
 
 ### Activation conditionnelle du géocodage
 

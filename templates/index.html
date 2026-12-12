@@ -27,67 +27,66 @@
 
         <aside class="panel" aria-label="Observation">
           <div class="selection">
-            <section class="selection-card" aria-labelledby="place-title" aria-live="polite">
-              <div class="place-heading">
-                <h2 id="place-title" class="eyebrow">Lieu choisi</h2>
+            <section class="selection-card" tabindex="0" aria-labelledby="place-title" aria-live="polite">
+              <h2 id="place-title" class="block-title">Lieu choisi</h2>
+              <div class="block-body">
                 <small id="place-status"></small>
-              </div>
-              <strong id="place-name">Genève · Suisse</strong>
-              <small id="place-administration"></small>
-              <div class="place-credits">
-                <small id="coordinates">46.2044, 6.1432</small>
-                <a id="place-source" class="attribution" href="https://www.openstreetmap.org/copyright" hidden>© OpenStreetMap</a>
+                <strong id="place-name">Genève · Suisse</strong>
+                <small id="place-administration"></small>
+                <div class="place-credits">
+                  <small id="coordinates">46.2044, 6.1432</small>
+                  <a id="place-source" class="attribution" href="https://www.openstreetmap.org/copyright" hidden>© OpenStreetMap</a>
+                </div>
               </div>
             </section>
-            <section class="selection-card" aria-labelledby="date-title" aria-live="polite">
-              <h2 id="date-title" class="eyebrow">Date choisie</h2>
-              <time id="selected-date"></time>
-              <small id="selected-zone"></small>
+            <section class="selection-card" tabindex="0" aria-labelledby="date-title" aria-live="polite">
+              <h2 id="date-title" class="block-title">Date choisie</h2>
+              <div class="block-body">
+                <time id="selected-date"></time>
+                <small id="selected-zone"></small>
+              </div>
             </section>
           </div>
 
           <section class="recommendation-section" aria-live="polite">
-            <div class="recommendation-summary">
-              <p class="eyebrow">Créneau conseillé</p>
-              <h2 id="recommendation-time">En attente des prévisions</h2>
-              <p id="recommendation-explanation" class="supporting"></p>
-            </div>
-            <hr class="search-divider">
-            <div class="best-place-search">
+            <h2 class="block-title">Créneau conseillé</h2>
+            <div class="recommendation-content block-body" tabindex="0">
+              <div class="recommendation-summary">
+                <h2 id="recommendation-time">En attente des prévisions</h2>
+                <p id="recommendation-explanation" class="supporting"></p>
+              </div>
+              <hr class="search-divider">
               <div class="search-heading">
                 <h3 id="search-heading">Rechercher un meilleur endroit</h3>
                 <output id="search-radius-value" for="search-radius">5 km</output>
               </div>
+              <p id="search-status" class="search-status" role="status" aria-live="polite"></p>
+            </div>
+            <div class="recommendation-actions">
+              <button id="return-location" class="return-location" type="button" hidden>Retour au lieu initial</button>
               <div class="search-controls">
                 <span aria-hidden="true">1 km</span>
                 <input id="search-radius" type="range" min="1" max="50" step="1" value="5" aria-label="Rayon de recherche">
                 <span aria-hidden="true">50 km</span>
                 <button id="search-button" class="search-button" type="button" aria-busy="false">Trouver un meilleur endroit</button>
               </div>
-              <div class="search-feedback">
-                <p id="search-status" class="search-status" role="status" aria-live="polite"></p>
-                <button id="return-location" class="return-location" type="button" hidden>Retour au lieu initial</button>
-              </div>
             </div>
           </section>
 
           <div class="panel-bottom">
             <details class="forecast-section">
-              <summary class="forecast-toggle">
-                <span class="eyebrow">Prévisions météo</span>
+              <summary class="forecast-toggle" aria-labelledby="forecast-heading">
+                <span class="forecast-label">
+                  <span id="forecast-heading" class="block-title">Prévisions météo</span>
+                  <span class="forecast-guide">Ciel dégagé prévu par heure, en pourcentage.</span>
+                </span>
                 <span class="forecast-chevron" aria-hidden="true">⌄</span>
               </summary>
-              <p class="supporting">Ciel dégagé prévu par heure, en pourcentage.</p>
               <div id="chart" class="chart" role="list" aria-label="Prévisions horaires de ciel dégagé">
                 <p class="empty-state">Choisissez un lieu pour charger les prévisions.</p>
               </div>
               <p id="coverage" class="status" aria-live="polite"></p>
             </details>
-
-            <section class="moon-section">
-              <div><span class="moon-icon" aria-hidden="true"></span><div><p class="eyebrow">Lune</p><strong id="moon-phase">—</strong></div></div>
-              <p id="moon-events" class="supporting">Calcul des horaires lunaires…</p>
-            </section>
 
             <footer class="panel-footer">
               <p>Les prévisions décrivent la couverture nuageuse, pas la visibilité garantie des étoiles.</p>
@@ -97,23 +96,53 @@
         </aside>
         <section class="content-space" aria-label="Calendrier astronomique">
           <div class="calendar">
-            <h2 id="event-summary-date">Événements astronomiques</h2>
+            <h2 id="event-summary-date" class="block-title">Événements astronomiques</h2>
             <header class="calendar-header">
               <button id="week-previous" class="week-button" type="button" aria-label="Semaine précédente">‹</button>
               <h2 id="week-label" aria-live="polite"></h2>
               <button id="week-next" class="week-button" type="button" aria-label="Semaine suivante">›</button>
               <button id="today-button" class="today-button" type="button">Aujourd’hui</button>
             </header>
-            <p id="calendar-status" class="calendar-status" aria-live="polite"></p>
-            <p id="calendar-attribution" class="calendar-attribution"></p>
+            <div class="calendar-meta">
+              <p id="calendar-status" class="calendar-status" aria-live="polite"></p>
+              <p id="calendar-attribution" class="calendar-attribution"></p>
+            </div>
             <div id="calendar-days" class="calendar-days" data-localized-names="{{ localized_event_names | default([]) | tojson | forceescape }}" data-localized-planets="{{ localized_planet_names | default([]) | tojson | forceescape }}" aria-label="Jours de la semaine"></div>
           </div>
           <div class="sky-overview">
-            <section class="sun-times" aria-label="Horaires du Soleil">
-              <div><span>☼</span><small>Coucher du Soleil</small><strong id="sunset">—</strong></div>
-              <div><span>↗</span><small>Lever du Soleil</small><strong id="sunrise">—</strong></div>
-            </section>
-            <section id="event-summary" class="event-summary" tabindex="0" aria-labelledby="event-summary-date" aria-live="polite"></section>
+            <div class="sky-column sky-column-sun">
+              <section class="sky-card" tabindex="0" aria-labelledby="sun-heading">
+                <h2 id="sun-heading" class="block-title">Soleil</h2>
+                <div class="sky-times block-body" aria-live="polite">
+                  <div class="sky-time"><span aria-hidden="true">↘</span><div><h3>Coucher</h3><div id="sunset">Chargement…</div></div></div>
+                  <div class="sky-time"><span aria-hidden="true">↗</span><div><h3>Lever</h3><div id="sunrise">Chargement…</div></div></div>
+                </div>
+              </section>
+              <section class="sky-card" tabindex="0" aria-labelledby="special-events-heading">
+                <h2 id="special-events-heading" class="block-title">Événements spéciaux</h2>
+                <div id="event-summary" data-short-descriptions="{{ short_event_descriptions | default({}) | tojson | forceescape }}" class="event-summary block-body" tabindex="0" aria-live="polite"></div>
+              </section>
+            </div>
+            <div class="sky-column sky-column-moon">
+              <section class="sky-card" tabindex="0" aria-labelledby="phase-heading">
+                <h2 id="phase-heading" class="block-title">Phase lunaire</h2>
+                <div class="phase-summary block-body" aria-live="polite">
+                  <div id="moon-disc" class="moon-disc"></div>
+                  <div>
+                    <strong id="moon-phase">Chargement…</strong>
+                    <p id="moon-illumination"></p>
+                    <small>À midi local</small>
+                  </div>
+                </div>
+              </section>
+              <section class="sky-card" tabindex="0" aria-labelledby="moon-heading">
+                <h2 id="moon-heading" class="block-title">Lune</h2>
+                <div class="sky-times block-body" aria-live="polite">
+                  <div class="sky-time"><span aria-hidden="true">↘</span><div><h3>Coucher</h3><div id="moonset">Chargement…</div></div></div>
+                  <div class="sky-time"><span aria-hidden="true">↗</span><div><h3>Lever</h3><div id="moonrise">Chargement…</div></div></div>
+                </div>
+              </section>
+            </div>
           </div>
           <section class="map-area" aria-label="Carte du monde">
             <div id="map" role="region" aria-label="Sélection sur la carte" data-tile-url="{{ map_tile_url }}" data-map-attribution="{{ map_attribution|default('')|e }}" data-geocode-enabled="{{ 'true' if geocode_enabled else 'false' }}"></div>

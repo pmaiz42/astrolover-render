@@ -150,6 +150,25 @@ KNOWN_DESCRIPTIONS = {
 }
 
 
+# Presentation only. The API continues to return the canonical descriptions.
+SHORT_EVENT_DESCRIPTIONS = {
+    EVENT_TYPES["moon"]["description"]: "L’aspect de la Lune change au cours de son orbite.",
+    EVENT_TYPES["shower"]["description"]: "Des débris traversés par la Terre peuvent produire des météores.",
+    EVENT_TYPES["eclipse"]["description"]: "Un astre en masque un autre ou passe dans son ombre.",
+    EVENT_TYPES["conjunction"]["description"]: "Deux astres se rapprochent en apparence, vus de la Terre.",
+    EVENT_TYPES["opposition"]["description"]: "La planète est à l’opposé du Soleil. Observation favorisée.",
+    EVENT_TYPES["elongation"]["description"]: "La planète s’écarte du Soleil en apparence. Observation parfois facilitée.",
+    EVENT_TYPES["season"]["description"]: "Un équinoxe ou un solstice marque une étape de l’orbite terrestre.",
+    EVENT_TYPES["flyby"]["description"]: "Passage à proximité de la Terre. Visibilité non garantie.",
+    KNOWN_DESCRIPTIONS[("moon", "new moon")]: "La Lune est dans la direction du Soleil. Sa face éclairée nous tourne le dos.",
+    KNOWN_DESCRIPTIONS[("moon", "first quarter")]: "La moitié du disque lunaire est éclairée et la phase croît.",
+    KNOWN_DESCRIPTIONS[("moon", "full moon")]: "La face visible est entièrement éclairée.",
+    KNOWN_DESCRIPTIONS[("moon", "last quarter")]: "La moitié du disque lunaire est éclairée et la phase décroît.",
+    KNOWN_DESCRIPTIONS[("shower", "geminids")]: "Des débris de l’astéroïde Phaéton peuvent produire des météores.",
+    KNOWN_DESCRIPTIONS[("opposition", "jupiter")]: "Jupiter est à l’opposé du Soleil. Observation favorisée.",
+}
+
+
 def _known_description(kind: str, title: str) -> str | None:
     normalized = title.casefold()
     if kind == "opposition" and "jupiter" in normalized:

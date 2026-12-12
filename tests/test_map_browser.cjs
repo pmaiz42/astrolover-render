@@ -172,17 +172,27 @@ test("recommendation and return recenter in the nearby copy of the world", async
   assert.equal(ui.recenters.at(-1).coords[1].toFixed(2), "179.80");
 });
 
+function assertWeeklyCalendarRequests(lookups) {
+  assert.deepEqual(lookups.map(path => {
+    const url = new URL(path, "https://example.test");
+    return [url.pathname, url.searchParams.get("from"), url.searchParams.get("timezone")];
+  }).sort(), [
+    ["/api/v1/events", "2026-12-07", "Europe/Zurich"],
+    ["/api/v1/lunar-phases", "2026-12-07", "Europe/Zurich"],
+  ]);
+}
+
 test("date and radius have independent API effects and no map recreation", async () => {
   const ui = browser();
   ui.run.selectDate("2026-12-11");
   assert.equal(ui.observations.length, 1);
-  assert.ok(ui.lookups.every(path => path.startsWith("/api/v1/events?")));
+  assertWeeklyCalendarRequests(ui.lookups);
   const radius = ui.document.querySelector("#search-radius");
   radius.value = "50";
   radius.input();
   assert.equal(ui.radius, 50000);
   assert.equal(ui.observations.length, 1);
-  assert.ok(ui.lookups.every(path => path.startsWith("/api/v1/events?")));
+  assertWeeklyCalendarRequests(ui.lookups);
   assert.deepEqual(ui.counts, [1, 1, 1]);
 });
 
@@ -190,6 +200,6 @@ test("a missing map library leaves the calendar and observation usable", () => {
   const ui = browser({leaflet: false});
   ui.run.selectDate("2026-12-11");
   assert.equal(ui.observations.length, 1);
-  assert.equal(ui.lookups.length, 1);
+  assertWeeklyCalendarRequests(ui.lookups);
   assert.deepEqual(ui.counts, [0, 0, 0]);
 });

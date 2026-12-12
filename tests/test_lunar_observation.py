@@ -55,6 +55,29 @@ class LunarObservationTests(TestCase):
         self.assertTrue(moon["moonset"][0].startswith("2026-12-12T19:47:"))
         self.assertTrue(0 <= moon["illuminated_fraction"] <= 1)
 
+    def test_weekly_phases_only_calculate_seven_civil_noons_and_match_the_bulletin(self):
+        client = app.test_client()
+        with patch("astrolover.lunar_observation.local_moon_events") as horizons:
+            response = client.get("/api/v1/lunar-phases", query_string={
+                "from": "2026-12-07", "timezone": ZONE,
+            })
+        horizons.assert_not_called()
+        self.assertEqual(response.status_code, 200)
+        phases = response.get_json()["phases"]
+        self.assertEqual(list(phases), [f"2026-12-{day:02d}" for day in range(7, 14)])
+        with patch("astrolover.service.fetch_hourly_cloud_cover_many", return_value=weather()):
+            moon = self.observation().get_json()["moon"]
+        self.assertEqual(phases[DAY.isoformat()], {
+            "phase_value": moon["phase_value"], "illuminated_fraction": moon["illuminated_fraction"],
+        })
+
+    def test_weekly_phases_validate_start_date_and_timezone(self):
+        client = app.test_client()
+        for day, zone in (("9998-12-31", ZONE), ("2026-12-7", ZONE), ("2026-12-07", "bad-zone")):
+            with self.subTest(day=day, zone=zone):
+                response = client.get("/api/v1/lunar-phases", query_string={"from": day, "timezone": zone})
+                self.assertEqual(response.status_code, 400)
+
     def test_civil_no_rise_and_a_failed_rise_are_distinct(self):
         zone = ZoneInfo(ZONE)
         day = date(2026, 12, 1)

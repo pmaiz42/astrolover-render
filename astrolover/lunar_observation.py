@@ -5,18 +5,23 @@ from datetime import datetime, time
 from astrolover.astronomy import civil_window, local_moon_events, local_moon_phase
 
 
+def civil_moon_phase(day, zone):
+    """Calculate the phase shared by the weekly calendar and the bulletin."""
+    start, end = civil_window(day, zone)
+    if start < end:
+        try:
+            return local_moon_phase(datetime.combine(day, time(12), tzinfo=zone))
+        except (ValueError, OverflowError, ArithmeticError):
+            pass
+    return None, None
+
+
 def lunar_observation(latitude, longitude, day, zone):
     start, end = civil_window(day, zone)
-    phase = fraction = None
+    phase, fraction = civil_moon_phase(day, zone)
     events = {"moonrise": None, "moonset": None}
     if start < end:
         events = local_moon_events(latitude, longitude, start, end)
-        try:
-            phase, fraction = local_moon_phase(
-                datetime.combine(day, time(12), tzinfo=zone)
-            )
-        except (ValueError, OverflowError, ArithmeticError):
-            pass
 
     computed = sum(found is not None for found in events.values()) + (phase is not None)
     result = {

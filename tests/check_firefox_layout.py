@@ -10,17 +10,75 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from datetime import datetime, timedelta
 from werkzeug.serving import make_server, WSGIRequestHandler
 import simulate as sim
 from simulate import app
 
 headed = '--headed' in sys.argv
-captures = Path('/tmp/astrolover-responsive-' + ('fenetre' if headed else 'viewport'))
+desktop_fit = '--desktop-fit' in sys.argv
+if desktop_fit and headed:
+    raise SystemExit("--desktop-fit requires an exact headless viewport.")
+captures = Path('/tmp/astrolover-responsive-' + ('surface' if desktop_fit else 'fenetre' if headed else 'viewport'))
 captures.mkdir(exist_ok=True)
 sim.capture_requests = True
 
 class Quiet(WSGIRequestHandler):
     def log_request(self, *args): pass
+
+if desktop_fit:
+    from flask import jsonify, request
+    from astrolover.events import localize_event
+
+    original_offline = sim.offline
+    long_event_description = ("Une description astronomique détaillée reste consultable "
+                              "dans la carte des événements spéciaux. " * 9).strip()
+
+    event_categories = (
+        ('moon', 'Full moon', 'Pleine Lune'),
+        ('shower', 'Geminids at maximum', 'Géminides'),
+        ('eclipse', 'Solar eclipse', 'Éclipse solaire'),
+        ('conjunction', 'The Moon 1.4° from Jupiter', 'Conjonction de la Lune et Jupiter'),
+        ('opposition', 'Jupiter at opposition', 'Opposition de Jupiter'),
+        ('elongation', 'Mercury at greatest eastern elongation', 'Élongation est de Mercure'),
+        ('season', 'December solstice', 'Solstice de décembre'),
+        ('flyby', '2016 NV passes at 14.3 lunar distances', 'Passage de l’astéroïde 2016 NV'),
+    )
+
+    def desktop_fixture():
+        path = request.path
+        if path == '/api/v1/observation' and sim.scenario == 'bulletin-error':
+            return jsonify(error='Bulletin indisponible'), 503
+        if path == '/api/v1/best-location':
+            time.sleep(.2)
+            return jsonify(status='better_found', partial=True,
+                           best_location={'latitude': float(request.args['lat']) + .005,
+                                          'longitude': float(request.args['lon']), 'distance_km': .6},
+                           improvement={'estimated_quality_hours': .4})
+        response = original_offline()
+        if path == '/api/v1/events' and sim.scenario != 'erreur':
+            data = response.get_json()
+            short = data['events'][0]
+            start = datetime.fromisoformat(short['date'])
+            short.update(date=(start + timedelta(days=1)).date().isoformat())
+            long = dict(short, id='fixture-long', date=(start + timedelta(days=2)).date().isoformat(),
+                        name='Événement astronomique à titre étendu ' * 5,
+                        description=long_event_description)
+            data['events'].append(long)
+            for kind, title, _ in event_categories:
+                data['events'].append(localize_event({
+                    'id': f'fixture-{kind}', 'kind': kind, 'title': title,
+                    'time': f"{long['date']}T20:00:00Z",
+                }, request.args.get('timezone', 'UTC')))
+            data['calendar'] = {'status': 'complete', 'expires_at': time.time() + 3600, 'reusable': False}
+            return jsonify(data)
+        if path == '/api/v1/location' and sim.lookup == 'long':
+            data = response.get_json()
+            data['address']['road'] = 'Route panoramique de la réserve naturelle des grandes crêtes ' * 5
+            return jsonify(data)
+        return response
+
+    app.before_request_funcs[None][0] = desktop_fixture
 
 server = make_server('127.0.0.1', 0, app, threaded=True, request_handler=Quiet)
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -78,26 +136,315 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                     if js(script): return
                     time.sleep(.08)
                 raise AssertionError((script,js('return document.body.innerText')))
+            def set_content_viewport(width=None, height=None):
+                """Set the content browser size independently of Firefox chrome minimums."""
+                cmd('Marionette:SetContext', value='chrome')
+                try:
+                    js("""
+                        const browser = window.gBrowser.selectedBrowser;
+                        const [width, height] = arguments;
+                        for (const [axis, size] of [['width', width], ['height', height]]) {
+                          for (const property of [axis, 'min-' + axis, 'max-' + axis]) {
+                            if (size === null) browser.style.removeProperty(property);
+                            else browser.style.setProperty(property, size + 'px', 'important');
+                          }
+                        }
+                    """, width, height)
+                finally:
+                    cmd('Marionette:SetContext', value='content')
+                if width is not None:
+                    wait(f"return innerWidth === {width} && innerHeight === {height}")
+
             def snapshot(name):
                 value=cmd('TakeScreenshot',full=True)['value']
                 (captures / (name+'.png')).write_bytes(base64.b64decode(value))
+            def measure_layout():
+                return js("""
+                                const root = document.documentElement;
+                                const rect = e => {
+                                  const r = e.getBoundingClientRect();
+                                  return [r.x, r.y, r.width, r.height];
+                                };
+                                const paint = document.createElement('canvas').getContext('2d');
+                                const titleIsVisible = (heading, block) => {
+                                  if (!heading.checkVisibility({opacityProperty: true, visibilityProperty: true}))
+                                    return false;
+                                  paint.clearRect(0, 0, 1, 1);
+                                  paint.fillStyle = getComputedStyle(heading).webkitTextFillColor;
+                                  paint.fillRect(0, 0, 1, 1);
+                                  if (paint.getImageData(0, 0, 1, 1).data[3] === 0) return false;
+                                  const range = document.createRange();
+                                  range.selectNodeContents(heading);
+                                  const lines = [...range.getClientRects()];
+                                  const bounds = block.getBoundingClientRect();
+                                  return lines.length > 0 && lines.every(line => {
+                                    if (line.width <= 0 || line.height <= 0 ||
+                                        line.left < Math.max(0, bounds.left) - .04 ||
+                                        line.top < Math.max(0, bounds.top) - .04 ||
+                                        line.right > Math.min(root.clientWidth, bounds.right) + .04 ||
+                                        line.bottom > Math.min(root.clientHeight, bounds.bottom) + .04)
+                                      return false;
+                                    const visibleAt = (x, y) => heading.contains(document.elementFromPoint(x, y));
+                                    return [.1, .5, .9].every(x => [.2, .5, .8].every(y =>
+                                      visibleAt(line.left + x * line.width, line.top + y * line.height)));
+                                  });
+                                };
+                                const get = selector => [...document.querySelectorAll(selector)].map(rect);
+                                const search = document.querySelector('#search-button');
+                                const radius = document.querySelector('#search-radius');
+                                const returnLocation = document.querySelector('#return-location');
+                                const recommendation = search.closest('.recommendation-section');
+                                const searchBox = search.getBoundingClientRect();
+                                const radiusBox = radius.getBoundingClientRect();
+                                const card = recommendation.getBoundingClientRect();
+                                const fullyVisible = (control, box) =>
+                                  control.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
+                                  box.width > 0 && box.height > 0 &&
+                                  box.left >= Math.max(0, card.left) && box.top >= Math.max(0, card.top) &&
+                                  box.right <= Math.min(root.clientWidth, card.right) &&
+                                  box.bottom <= Math.min(root.clientHeight, card.bottom) &&
+                                  [3, box.width / 2, box.width - 3].every(x =>
+                                    [3, box.height / 2, box.height - 3].every(y =>
+                                      control.contains(document.elementFromPoint(box.left + x, box.top + y))));
+                                const box = get('.content-card')[0];
+                                const desktop = get('.panel, .content-space')[0][0] !== get('.panel, .content-space')[1][0];
+                                return {
+                                  innerWidth, innerHeight, outerWidth, outerHeight, dpr: devicePixelRatio, desktop,
+                                  clientWidth: root.clientWidth, clientHeight: root.clientHeight,
+                                  scrollWidth: root.scrollWidth, scrollHeight: root.scrollHeight,
+                                  stable: performance.timeOrigin === window.layoutSample,
+                                  box, top: get('.selection-card,.calendar'), cols: get('.panel,.content-space'),
+                                  skyCards: get('.sky-card'), skyColumns: get('.sky-column'),
+                                  map: get('#map')[0], weather: get('details')[0], chart: get('#chart')[0],
+                                  type: parseFloat(getComputedStyle(document.querySelector('#app-title')).fontSize),
+                                  api: get('#api-link')[0],
+                                  search: {
+                                    buttonVisible: fullyVisible(search, searchBox),
+                                    radiusVisible: fullyVisible(radius, radiusBox),
+                                    returnVisible: returnLocation.hidden ||
+                                      fullyVisible(returnLocation, returnLocation.getBoundingClientRect()),
+                                    right: card.right - searchBox.right,
+                                    bottom: card.bottom - searchBox.bottom,
+                                    alignment: (searchBox.top + searchBox.bottom - radiusBox.top - radiusBox.bottom) / 2,
+                                    sameRow: radiusBox.right <= searchBox.left,
+                                  },
+                                  lunarCalendar: [...document.querySelectorAll('.calendar-day')].map(cell => {
+                                    const heading = cell.querySelector('.calendar-day-heading');
+                                    const [weekday, phase, number] = heading.children;
+                                    const disc = phase.querySelector('canvas');
+                                    const bounds = cell.getBoundingClientRect();
+                                    const left = weekday.getBoundingClientRect();
+                                    const middle = (disc || phase).getBoundingClientRect();
+                                    const right = number.getBoundingClientRect();
+                                    const centerX = r => r.left + r.width / 2;
+                                    const centerY = r => r.top + r.height / 2;
+                                    return {
+                                      hasDisc: !!disc,
+                                      noPercentage: !cell.innerText.includes('%') && !cell.getAttribute('aria-label').includes('%'),
+                                      offset: centerX(middle) - centerX(bounds),
+                                      aligned: [left, right].every(r => Math.abs(centerY(r) - centerY(middle)) < .04),
+                                      fits: left.left >= bounds.left && left.right <= middle.left + .04 &&
+                                        middle.right <= right.left + .04 && right.right <= bounds.right &&
+                                        [left, middle, right].every(r => r.top >= bounds.top && r.bottom <= bounds.bottom),
+                                    };
+                                  }),
+                                  moonIllumination: document.querySelector('#moon-illumination').innerText,
+                                  titles: [...document.querySelectorAll('.block-title')].map(heading => {
+                                    const block = heading.closest('.selection-card,.recommendation-section,.forecast-section,.calendar,.sky-card');
+                                    const origin = rect(block);
+                                    const position = rect(heading);
+                                    const style = getComputedStyle(heading);
+                                    return {name: heading.textContent.trim(), visible: titleIsVisible(heading, block),
+                                      offset: [position[0]-origin[0], position[1]-origin[1]],
+                                      typography: [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight,
+                                        style.letterSpacing, style.textTransform, style.textAlign]};
+                                  }),
+                                  fixedRects: Object.fromEntries([
+                                    '.content-card', '.panel-intro', '.selection-card',
+                                    '.calendar', '.calendar-header', '.calendar-days', '.calendar-day',
+                                    '.recommendation-section', '.panel-bottom', '.sky-overview',
+                                    '.sky-card', '.map-area', '#map', '.leaflet-control-attribution',
+                                    '.panel-footer', '#api-link',
+                                  ].map(selector => [selector, get(selector)])),
+                                  footerVisible: get('#map,.leaflet-control-attribution,#api-link,.panel-footer')
+                                    .every(([x,y,w,h]) => x >= 0 && y >= 0
+                                      && x+w <= root.clientWidth + .05 && y+h <= root.clientHeight + .05),
+                                  clipped: [...document.querySelectorAll('.selection-card,.calendar-day,.sky-card,.search-controls,.panel-footer')]
+                                    .filter(e => (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)
+                                      && !['auto', 'scroll'].includes(getComputedStyle(e).overflowY))
+                                    .map(e => e.className)
+                                };
+                            """)
+
+            def assert_uniform_titles(state):
+                titles = state['titles']
+                assert sorted(title['name'] for title in titles) == sorted((
+                    'Lieu choisi', 'Date choisie', 'Créneau conseillé', 'Prévisions météo',
+                    'Événements astronomiques', 'Soleil', 'Phase lunaire', 'Événements spéciaux', 'Lune',
+                )), titles
+                for title in titles:
+                    assert title['visible'], title
+                    assert all(abs(offset - 12) < .04 for offset in title['offset']), title
+                    assert title['typography'] == titles[0]['typography'], title
+                    assert title['typography'][-2:] == ['uppercase', 'left'], title
+
+            def assert_search_controls(state):
+                search = state['search']
+                assert search['buttonVisible'] and search['radiusVisible'] and search['returnVisible'], search
+                assert abs(search['right'] - 12) < .04 and abs(search['bottom'] - 12) < .04, search
+                assert search['sameRow'] and abs(search['alignment']) < .04, search
+
+            def assert_lunar_calendar(state, *, loaded=False):
+                days = state['lunarCalendar']
+                assert len(days) == 7, days
+                for day in days:
+                    assert day['noPercentage'] and day['fits'] and day['aligned'], day
+                    assert abs(day['offset']) < .04, day
+                if loaded:
+                    assert all(day['hasDisc'] for day in days), days
+                    assert '%' in state['moonIllumination'], state['moonIllumination']
+
+            def assert_stable(reference, current, stage):
+                assert (reference['innerWidth'], reference['innerHeight']) == (
+                    current['innerWidth'], current['innerHeight']
+                ), stage
+                assert current['scrollWidth'] == current['clientWidth'], stage
+                assert current['scrollHeight'] == current['clientHeight'], (stage, current)
+                for selector, previous_rects in reference['fixedRects'].items():
+                    current_rects = current['fixedRects'][selector]
+                    assert len(previous_rects) == len(current_rects), (stage, selector)
+                    for before, after in zip(previous_rects, current_rects):
+                        assert all(abs(x-y) < .04 for x,y in zip(before, after)), (
+                            stage, selector, before, after
+                        )
+
+            def map_click():
+                x, y = js("""
+                    const r = document.querySelector('#map').getBoundingClientRect();
+                    return [Math.round(r.left + r.width * .4), Math.round(r.top + r.height * .4)];
+                """)
+                cmd('PerformActions', actions=[{
+                    'type': 'pointer', 'id': 'mouse', 'parameters': {'pointerType': 'mouse'},
+                    'actions': [
+                        {'type': 'pointerMove', 'origin': 'viewport', 'x': x, 'y': y},
+                        {'type': 'pointerDown', 'button': 0},
+                        {'type': 'pointerUp', 'button': 0},
+                    ],
+                }])
+
+            def check_content_changes(reference, check):
+                for index, label in ((1, "événement court"), (2, "événement long")):
+                    js("document.querySelectorAll('#calendar-days button')[arguments[0]].click()", index)
+                    wait("return document.querySelector('#api-link').hidden")
+                    check(reference, "chargement de date")
+                    wait("return !document.querySelector('#api-link').hidden && document.querySelector('#event-summary h3')")
+                    check(reference, label)
+                    icons = js(r"""
+                        const day = document.querySelector('.calendar-day.selected');
+                        const list = day.querySelector('.calendar-event-list');
+                        const icons = [...list.children];
+                        const area = list.getBoundingClientRect();
+                        const boxes = icons.map(icon => icon.getBoundingClientRect());
+                        const centerY = box => (box.top + box.bottom) / 2;
+                        return {
+                            count: icons.length,
+                            accessible: icons.every(icon => icon.title && day.getAttribute('aria-label').includes(icon.title)),
+                            emojiOnly: icons.every(icon => /^\p{Extended_Pictographic}\uFE0F?$/u.test(icon.textContent))
+                                && list.textContent === icons.map(icon => icon.textContent).join(''),
+                            centered: boxes.length === 1 && Math.abs(centerY(boxes[0]) - centerY(area)) < .04
+                                && Math.abs((boxes[0].left + boxes[0].right - area.left - area.right) / 2) < .04,
+                            firstRow: boxes.length > 1 && Math.abs(centerY(boxes[0]) - centerY(boxes[1])) < .04
+                                && boxes[1].left - boxes[0].right >= 3.96,
+                        };
+                    """)
+                    assert icons['accessible'] and icons['emojiOnly'], icons
+                    if index == 1:
+                        assert icons['count'] == 1 and icons['centered'], icons
+                    else:
+                        assert icons['count'] == 1 + len(event_categories) and icons['firstRow'], icons
+                assert js("return document.querySelector('#event-summary').textContent.includes(arguments[0])",
+                          long_event_description)
+                event_layout = js("""
+                    const summary = document.querySelector('#event-summary');
+                    const cards = [...summary.querySelectorAll('article')];
+                    const expected = arguments[0];
+                    const titles = cards.slice(1).map(card => card.querySelector('h3').textContent);
+                    const first = cards[0].querySelector('h3').getBoundingClientRect();
+                    const valid = titles.length === expected.length && expected.every(expectedTitle => titles.includes(expectedTitle))
+                        && summary.textContent.includes('Passage à 14,3 distances lunaires de la Terre. Visibilité non garantie.')
+                        && first.top >= summary.getBoundingClientRect().top && first.height > 0
+                        && cards.every(card => {
+                            const heading = card.querySelector('.event-summary-heading').getBoundingClientRect();
+                            const description = card.querySelector('p').getBoundingClientRect();
+                            return heading.bottom <= description.top + .04 && description.height > 0;
+                        });
+                    return {valid, titles, top: first.top - summary.getBoundingClientRect().top, text: summary.textContent};
+                """, [title for _, _, title in event_categories])
+                assert event_layout['valid'], event_layout
+                assert js("""
+                    const card = document.querySelector('#event-summary');
+                    if (card.scrollHeight <= card.clientHeight) return false;
+                    card.scrollTop = card.scrollHeight;
+                    return card.scrollTop > 0;
+                """)
+                sim.lookup = 'long'
+                map_click()
+                wait("return document.querySelector('#place-administration').textContent.length > 300 && !document.querySelector('#api-link').hidden")
+                check(reference, "adresse longue")
+                js("document.querySelector('#search-button').click()")
+                wait("return document.querySelector('#search-button').getAttribute('aria-busy') === 'true'")
+                check(reference, "recherche en cours")
+                wait("return !document.querySelector('#return-location').hidden && document.querySelector('#search-status').textContent.includes('gain')")
+                check(reference, "résultat de recherche")
+
+                sim.scenario = 'met_norway'
+                js("document.querySelector('#calendar-days button').click()")
+                wait("return document.querySelector('#coverage').textContent.includes('Prévisions de secours')")
+                check(reference, "secours Compact")
+
+                sim.scenario = 'erreur'
+                js("document.querySelector('#week-next').click()")
+                wait("return document.querySelector('#calendar-status').classList.contains('error')")
+                check(reference, "semaine indisponible")
+                js("document.querySelector('#calendar-days button').click()")
+                wait("return document.querySelector('#coverage').textContent.includes('Prévisions météo indisponibles')")
+                check(reference, "météo indisponible")
+
+                sim.scenario = 'bulletin-error'
+                js("document.querySelectorAll('#calendar-days button')[1].click()")
+                wait("return document.querySelector('#api-link').hidden && document.querySelector('#moon-phase').textContent === 'Phase indisponible'")
+                check(reference, "échec HTTP du bulletin")
+
+                sim.scenario = 'open_meteo'
+                sim.lookup = 'court'
+                js("document.querySelector('#week-previous').click()")
+                js("document.querySelector('#calendar-days button').click()")
+                wait("return !document.querySelector('#api-link').hidden && document.querySelector('#event-summary .event-summary-empty')")
+                check(reference, "retour à la semaine précédente")
+
             cmd('NewSession',capabilities={'alwaysMatch':{}})
             measurements = []
             # Each page is loaded once, then resized in both dimensions at 100%.
             sizes = [
                 (1440, 900), (1366, 900), (1280, 900), (1150, 900), (1024, 900),
                 (930, 900), (880, 900), (720, 900), (480, 900), (360, 900),
-                (360, 690), (720, 690), (901, 720), (1180, 720), (1280, 720),
+                (360, 690), (320, 690), (720, 690), (901, 720), (1180, 720), (1280, 720),
                 (1366, 768), (1440, 825), (1440, 690), (1440, 550),
                 (1440, 740), (1440, 950), (1700, 950), (1920, 1080),
             ]
-            for sim.scenario in ('open_meteo', 'met_norway', 'erreur'):
-                for sim.lookup in ('off', 'court', 'long', 'error'):
+            if desktop_fit:
+                sizes = [(1920, 1080), (1440, 900), (1366, 768), (1280, 720), (901, 720)]
+            for sim.scenario in (('open_meteo',) if desktop_fit else ('open_meteo', 'met_norway', 'erreur')):
+                for sim.lookup in (('court',) if desktop_fit else ('off', 'court', 'long', 'error')):
                     cmd('SetWindowRect', x=0, y=0, width=1440, height=900)
                     cmd('Navigate', url=origin)
                     wait("return !document.querySelector('#api-link').hidden && document.querySelector('.leaflet-marker-icon')?.complete")
                     js("""
                         window.layoutSample = performance.timeOrigin;
+                        const map = document.querySelector('#map');
+                        // The observer skips unchanged dimensions. Record the initial
+                        // viewport separately before waiting for any real invalidation.
+                        window.initialLeafletSize = [map.clientWidth, map.clientHeight];
                         const original = L.Map.prototype.invalidateSize;
                         L.Map.prototype.invalidateSize = function (...args) {
                             const result = original.apply(this, args);
@@ -105,29 +452,31 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                             window.lastLeafletSize = [size.x, size.y];
                             return result;
                         };
-                        document.querySelector('#map').scrollIntoView({ block: 'center' });
+                        map.scrollIntoView({ block: 'center' });
                     """)
-                    x, y = js("""
-                        const r = document.querySelector('#map').getBoundingClientRect();
-                        return [Math.round(r.left + r.width * .4), Math.round(r.top + r.height * .4)];
-                    """)
-                    cmd('PerformActions', actions=[{
-                        'type': 'pointer', 'id': 'mouse', 'parameters': {'pointerType': 'mouse'},
-                        'actions': [
-                            {'type': 'pointerMove', 'origin': 'viewport', 'x': x, 'y': y},
-                            {'type': 'pointerDown', 'button': 0},
-                            {'type': 'pointerUp', 'button': 0},
-                        ],
-                    }])
-                    wait("return !document.querySelector('#api-link').hidden && document.querySelector('#coordinates').textContent !== '46.2044, 6.1432'")
-                    status = {'off': 'désactivé', 'error': 'indisponible'}.get(sim.lookup, 'Nom approximatif')
-                    wait(f"return document.querySelector('#place-status').textContent.includes({json.dumps(status)})")
+                    if desktop_fit:
+                        wait("return document.querySelector('#calendar-days button .calendar-event-icon')")
+                        wait("return document.querySelectorAll('#calendar-days .calendar-phase canvas').length === 7")
+                        js("document.querySelector('#calendar-days button').click()")
+                        wait("return !document.querySelector('#api-link').hidden && document.querySelector('#event-summary .event-summary-empty')")
+                    else:
+                        map_click()
+                        wait("return !document.querySelector('#api-link').hidden && document.querySelector('#coordinates').textContent !== '46.2044, 6.1432'")
+                        status = {'off': 'désactivé', 'error': 'indisponible'}.get(sim.lookup, 'Nom approximatif')
+                        wait(f"return document.querySelector('#place-status').textContent.includes({json.dumps(status)})")
                     count_before = sum(path.endswith('/location') for path, _ in sim.calls)
                     stages = [(width, height, False) for width, height in sizes]
                     if headed:
                         stages.append((None, None, True))
+                    simulated_viewport = False
                     for index, (width, height, maximized) in enumerate(stages):
-                        if maximized:
+                        narrow = width is not None and width < 500
+                        if simulated_viewport and not narrow:
+                            set_content_viewport()
+                        simulated_viewport = narrow
+                        if narrow:
+                            set_content_viewport(width, height)
+                        elif maximized:
                             cmd('MaximizeWindow')
                         else:
                             cmd('SetWindowRect', width=width, height=height)
@@ -142,49 +491,53 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                             js("document.querySelector('details').open=arguments[0]; scrollTo(0,0);", opened)
                             wait("""
                                 const map = document.querySelector('#map');
-                                return window.lastLeafletSize?.[0] === map.clientWidth
-                                    && window.lastLeafletSize?.[1] === map.clientHeight;
+                                const [width, height] = window.lastLeafletSize || window.initialLeafletSize;
+                                return width === map.clientWidth && height === map.clientHeight;
                             """)
-                            m = js("""
-                                const root = document.documentElement;
-                                const rect = e => {
-                                  const r = e.getBoundingClientRect();
-                                  return [r.x, r.y, r.width, r.height];
-                                };
-                                const get = selector => [...document.querySelectorAll(selector)].map(rect);
-                                const box = get('.content-card')[0];
-                                const desktop = get('.panel, .content-space')[0][0] !== get('.panel, .content-space')[1][0];
-                                return {
-                                  innerWidth, innerHeight, outerWidth, outerHeight, dpr: devicePixelRatio, desktop,
-                                  clientWidth: root.clientWidth, clientHeight: root.clientHeight,
-                                  scrollWidth: root.scrollWidth, scrollHeight: root.scrollHeight,
-                                  stable: performance.timeOrigin === window.layoutSample,
-                                  box, top: get('.selection-card,.calendar'), cols: get('.panel,.content-space'),
-                                  small: get('.sun-times > div,.event-summary'),
-                                  map: get('#map')[0], weather: get('details')[0], chart: get('#chart')[0],
-                                  type: parseFloat(getComputedStyle(document.querySelector('#app-title')).fontSize),
-                                  api: get('#api-link')[0],
-                                  clipped: [...document.querySelectorAll('.selection-card,.calendar-day,.event-summary,.search-controls,.panel-footer')]
-                                    .filter(e => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)
-                                    .map(e => e.className)
-                                };
-                            """)
+                            m = measure_layout()
                             measured.append(m)
                             a, b, c = m['top']
                             assert m['stable'] and m['dpr'] == 1, m
+                            if narrow:
+                                assert (m['innerWidth'], m['innerHeight']) == (width, height), m
+                                assert not m['desktop'], m
+                                assert_lunar_calendar(m)
+
                             assert m['scrollWidth'] == m['clientWidth'] and not m['clipped'], m
                             assert abs(m['box'][3] + 24 - m['scrollHeight']) < 1.1, m
                             assert m['box'][3] + 24 >= m['clientHeight'] - .1, m
-                            assert abs(a[2] - b[2]) < .04 and abs(a[3] - b[3]) < .04, m
-                            assert max(r[3] for r in m['small']) - min(r[3] for r in m['small']) < .04, m
+                            assert abs(a[2] - b[2]) < .04, m
+                            sun, events, phase, moon = m['skyCards']
+                            recommendation = m['fixedRects']['.recommendation-section'][0]
+                            available = m['skyColumns'][0][3] - 12
+                            assert abs(sun[3] - .6 * available) < .05, m
+                            assert abs(events[3] - .4 * available) < .05, m
+                            assert all(abs(card[3] - sun[3]) < .05 for card in (a, b, moon)), m
+                            assert abs(recommendation[3] - c[3]) < .05, m
+                            assert abs(events[3] - phase[3]) < .05, m
+                            assert abs(sun[2] - moon[2]) < .05, m
                             if m['desktop']:
-                                assert abs(a[1] - c[1]) < .04 and abs(a[3] - c[3]) < .04, m
+                                assert abs(a[1] - c[1]) < .04, m
                                 assert abs(m['cols'][0][2] - m['cols'][1][2]) < .04, m
-                                assert abs(m['map'][1] - m['weather'][1]) < .04, m
+                                assert abs(m['map'][1] - m['weather'][1] - events[3] - 12) < .05, m
                             assert m['api'][2] > 0, m
+                            if desktop_fit:
+                                assert_uniform_titles(m)
+                                assert_search_controls(m)
+                                assert_lunar_calendar(m, loaded=True)
+                                assert (m['innerWidth'], m['innerHeight']) == (width, height), m
+                                assert (m['clientWidth'], m['clientHeight']) == (width, height), m
+                                assert m['scrollHeight'] == m['clientHeight'] and m['footerVisible'], m
+                                if opened:
+                                    closed, current = measured
+                                    assert_stable(closed, current, "ouverture météo")
+                                    bottom = current['fixedRects']['.panel-bottom'][0]
+                                    footer = current['fixedRects']['.panel-footer'][0]
+                                    assert abs(current['weather'][3] * 2 - (bottom[3] - footer[3] - 12)) < .05, current
                             measurements.append(dict(scenario=sim.scenario, lookup=sim.lookup, stage=index,
+                                                     requestedSize=[width, height], simulatedViewport=narrow,
                                                      opened=opened, maximized=maximized, **m))
-                            if index in (0, 6, 9, 12, 18, 22) or maximized:
+                            if desktop_fit or narrow or index in (0, 6, 13, 19, 23) or maximized:
                                 name = f'{sim.scenario}-{sim.lookup}-{index:02}-{"ouvert" if opened else "ferme"}'
                                 snapshot(name)
                                 if headed and maximized and sim.lookup == 'long':
@@ -193,7 +546,20 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                                         snapshot(name+'-barres')
                                     finally:
                                         cmd('Marionette:SetContext', value='content')
-                    assert sum(path.endswith('/location') for path, _ in sim.calls) == count_before
+                        if desktop_fit:
+                            def check(reference, stage):
+                                state = measure_layout()
+                                assert_stable(reference, state, ((width, height), stage))
+                                assert_uniform_titles(state)
+                                assert_search_controls(state)
+                                assert_lunar_calendar(state)
+                                assert all(abs(a-b) < .04 for a,b in zip(reference['weather'], state['weather'])), (
+                                    stage, reference['weather'], state['weather']
+                                )
+                                measurements.append(dict(stage=stage, **state))
+                            check_content_changes(measured[1], check)
+                    if not desktop_fit:
+                        assert sum(path.endswith('/location') for path, _ in sim.calls) == count_before
                     print(sim.scenario, sim.lookup, len(measurements), flush=True)
             results = {
                 'firefox': subprocess.check_output(['firefox', '--version'], text=True).strip(),

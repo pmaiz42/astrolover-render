@@ -62,6 +62,8 @@
   let previousSearchOrigin = null;
   const weekCache = new Map();
   const weekPending = new Map();
+  const phaseWeeks = new Map();
+  const phasePending = new Set();
   const utcWeeks = new Map();
   let weekPresentation = null;
   let weekExpiryTimer;
@@ -339,10 +341,78 @@
     }).format(new Date(value));
   }
 
-  function formatLunarEvent(times, status) {
-    if (status === "unavailable") return "Calcul indisponible";
-    if (status === "no_event") return "Aucun pendant cette journée";
-    return times.map(formatTime).join(", ") || "Calcul indisponible";
+  function lunarEventFallback(status) {
+    return status === "no_event" ? "Aucun pendant cette journée" : "Calcul indisponible";
+  }
+
+  const illuminationFormatter = new Intl.NumberFormat("fr-CH", {
+    style: "percent",
+    maximumFractionDigits: 0,
+  });
+
+  function phaseDisc(phase) {
+    const { phase_value: angle, illuminated_fraction: fraction } = phase || {};
+    if (!Number.isFinite(angle) || !Number.isFinite(fraction)) return null;
+    const disc = document.createElement("canvas");
+    disc.width = disc.height = 96;
+    disc.setAttribute("aria-hidden", "true");
+    const context = disc.getContext("2d");
+    if (!context) return null;
+    const center = 48;
+    const radius = 46;
+    context.beginPath();
+    context.arc(center, center, radius, 0, 2 * Math.PI);
+    context.fillStyle = "#243f55";
+    context.fill();
+    context.strokeStyle = "#536b7b";
+    context.stroke();
+
+    // The illuminated limb is circular. The signed elliptic terminator
+    // gives the bright region the fraction returned by Astronomy Engine.
+    const waxing = angle < 180;
+    const terminator = (waxing ? 1 : -1) * (1 - 2 * fraction);
+    context.beginPath();
+    context.arc(center, center, radius, -Math.PI / 2, Math.PI / 2, !waxing);
+    if (terminator === 0) {
+      context.lineTo(center, center - radius);
+    } else {
+      context.ellipse(center, center, Math.abs(terminator) * radius, radius,
+        0, Math.PI / 2, -Math.PI / 2, terminator > 0);
+    }
+    context.closePath();
+    context.fillStyle = "#eaf2f6";
+    context.fill();
+    return disc;
+  }
+
+  function renderSkyTimes(id, times, emptyLabel, title = "") {
+    const output = document.getElementById(id);
+    output.replaceChildren();
+    output.title = title;
+    if (!times.length) {
+      output.textContent = emptyLabel;
+      return;
+    }
+    const dateFormatter = new Intl.DateTimeFormat("fr-CH", { timeZone: timezone, dateStyle: "medium" });
+    for (const value of times) {
+      const event = document.createElement("time");
+      event.dateTime = value;
+      const clock = document.createElement("strong");
+      clock.textContent = formatTime(value);
+      const date = document.createElement("small");
+      date.textContent = dateFormatter.format(new Date(value));
+      event.append(clock, date);
+      output.append(event);
+    }
+  }
+
+  function renderLunarPhase(moon) {
+    const disc = document.getElementById("moon-disc");
+    const graphic = phaseDisc(moon);
+    disc.replaceChildren(...(graphic ? [graphic] : []));
+    document.getElementById("moon-phase").textContent = moon.phase || "Phase indisponible";
+    document.getElementById("moon-illumination").textContent = Number.isFinite(moon.illuminated_fraction)
+      ? illuminationFormatter.format(moon.illuminated_fraction) : "";
   }
 
   function parseDate(value) {
@@ -391,6 +461,31 @@
     }).formatRange(parseDate(start), parseDate(end));
   }
 
+  function eventSummaryText(event, shortDescriptions) {
+    const {kind, name, description, category} = event;
+    const shortDescription = Object.hasOwn(shortDescriptions, description) ? shortDescriptions[description] : description;
+    if (kind === "flyby") {
+      const passage = name?.match(/^(.+?) passes at (\d+(?:[.,]\d+)?) lunar distances?\.?$/i);
+      if (passage) {
+        const distance = passage[2].replace(".", ",");
+        const unit = Number(passage[2].replace(",", ".")) === 1 ? "distance lunaire" : "distances lunaires";
+        return [`Passage de l’astéroïde ${passage[1]}`, `Passage à ${distance} ${unit} de la Terre. Visibilité non garantie.`];
+      }
+    }
+    if (kind === "eclipse") {
+      if (/solar eclipse|éclipse solaire/i.test(name)) return ["Éclipse solaire", shortDescription];
+      if (/lunar eclipse|éclipse lunaire/i.test(name)) return ["Éclipse lunaire", shortDescription];
+    }
+    if (kind === "elongation") {
+      const planet = /\bmercury\b/i.test(name) ? "Mercure" : /\bvenus\b/i.test(name) ? "Vénus" : null;
+      if (planet) {
+        const direction = /\beastern\b/i.test(name) ? " est" : /\bwestern\b/i.test(name) ? " ouest" : "";
+        return [`Élongation${direction} de ${planet}`, shortDescription];
+      }
+    }
+    return [localizedNames.has(name) ? name : (category || name), shortDescription];
+  }
+
   function renderEventSummary() {
     const summary = document.querySelector("#event-summary");
     summary.replaceChildren();
@@ -407,7 +502,9 @@
         summary.append(message);
         return;
       }
+      const shortDescriptions = JSON.parse(summary.dataset.shortDescriptions || "{}");
       events.forEach((event) => {
+        const [title, text] = eventSummaryText(event, shortDescriptions);
         const card = document.createElement("article");
         card.className = "event-summary-card";
         const heading = document.createElement("div");
@@ -417,10 +514,10 @@
         icon.setAttribute("aria-hidden", "true");
         icon.textContent = event.icon;
         const name = document.createElement("h3");
-        name.textContent = event.name;
+        name.textContent = title;
         heading.append(icon, name);
         const description = document.createElement("p");
-        description.textContent = event.description;
+        description.textContent = text;
         card.append(heading, description);
         summary.append(card);
       });
@@ -459,6 +556,7 @@
       weekday: "short",
     });
     const today = localDateString(new Date());
+    const phases = phaseWeeks.get(`${timezone}:${visibleWeekStart}`);
 
     for (let offset = 0; offset < 7; offset += 1) {
       const value = addDays(visibleWeekStart, offset);
@@ -470,41 +568,47 @@
       if (value === today) button.classList.add("today");
       button.dataset.calendarDate = value;
       button.setAttribute("aria-pressed", String(value === selectedDate));
-      button.setAttribute("aria-label", new Intl.DateTimeFormat("fr-CH", {
+      const dateLabel = new Intl.DateTimeFormat("fr-CH", {
         timeZone: "UTC",
         dateStyle: "full",
-      }).format(date));
+      }).format(date);
+      const phase = phases?.[value];
       const heading = document.createElement("span");
       heading.className = "calendar-day-heading";
       const weekday = document.createElement("span");
       weekday.className = "calendar-weekday";
-      weekday.textContent = weekdayFormatter.format(date).replace(".", "");
+      weekday.textContent = weekdayFormatter.format(date);
       const dayNumber = document.createElement("span");
       dayNumber.className = "calendar-date";
       dayNumber.textContent = new Intl.DateTimeFormat("fr-CH", {
         timeZone: "UTC",
         day: "numeric",
       }).format(date);
-      heading.append(weekday, dayNumber);
+      const lunar = document.createElement("span");
+      lunar.className = "calendar-phase";
+      const graphic = phaseDisc(phase);
+      if (graphic) lunar.append(graphic);
+      else if (phases) lunar.title = "Phase lunaire indisponible";
+      heading.append(weekday, lunar, dayNumber);
       button.append(heading);
 
       const eventList = document.createElement("span");
       eventList.className = "calendar-event-list";
       const events = eventsByDate.get(value) || [];
-      events.slice(0, 2).forEach((event) => {
-        const line = document.createElement("span");
-        line.className = "calendar-event-line";
+      const eventNames = [];
+      for (const event of events) {
+        const name = event.name || event.category;
+        if (name) eventNames.push(name);
+        if (!event.icon) continue;
         const icon = document.createElement("span");
         icon.className = "calendar-event-icon";
         icon.setAttribute("aria-hidden", "true");
         icon.textContent = event.icon;
-        const name = document.createElement("span");
-        name.className = "calendar-event-name";
-        name.textContent = localizedNames.has(event.name) ? event.name : event.category;
-        line.title = name.textContent;
-        line.append(icon, name);
-        eventList.append(line);
-      });
+        if (name) icon.title = name;
+        eventList.append(icon);
+      }
+      button.setAttribute("aria-label", [dateLabel, ...eventNames].join(", "));
+      if (eventNames.length) button.title = eventNames.join(" · ");
       button.append(eventList);
       button.addEventListener("click", () => selectDate(value));
       calendarDays.append(button);
@@ -608,9 +712,30 @@
     return null;
   }
 
+  async function loadWeekPhases(weekStart, zone) {
+    const key = `${zone}:${weekStart}`;
+    if (phaseWeeks.has(key) || phasePending.has(key)) return;
+    phasePending.add(key);
+    try {
+      const params = new URLSearchParams({ from: weekStart, timezone: zone });
+      const response = await fetch(`/api/v1/lunar-phases?${params}`);
+      if (!response.ok) return;
+      const { phases } = await response.json();
+      if (!phases) return;
+      phaseWeeks.set(key, phases);
+      if (phaseWeeks.size > 24) phaseWeeks.delete(phaseWeeks.keys().next().value);
+      if (zone === timezone && weekStart === visibleWeekStart) renderCalendar();
+    } catch {
+      // Calendar events and the observation remain independent of this response.
+    } finally {
+      phasePending.delete(key);
+    }
+  }
+
   async function loadWeekEvents() {
     const weekStart = visibleWeekStart;
     const requestTimezone = timezone;
+    void loadWeekPhases(weekStart, requestTimezone);
     const generation = calendarGeneration;
     const cacheKey = `${requestTimezone}:${weekStart}`;
     const cached = weekCache.get(cacheKey);
@@ -733,20 +858,19 @@
   }
 
   function renderObservation(data) {
-    document.querySelector("#sunset").textContent = formatTime(data.night.sunset);
-    document.querySelector("#sunrise").textContent = formatTime(data.night.sunrise);
-    for (const id of ["sunset", "sunrise"]) {
-      document.querySelector(`#${id}`).title = data.night.source === "local" ? "Calcul local" : "";
+    const solarTitle = data.night.source === "local" ? "Calcul local" : "";
+    for (const name of ["sunset", "sunrise"]) {
+      const value = data.night[name];
+      const noEvent = data.night.status === "polar_day" || data.night.status === "polar_night";
+      renderSkyTimes(name, value ? [value] : [], noEvent ? "Aucun pendant cette période" : "Horaire indisponible", solarTitle);
     }
-    document.querySelector("#moon-phase").textContent = data.moon.phase
-      ? `${data.moon.phase}${data.moon.phase_source === "local" ? " (calcul local)" : ""}`
-      : "Phase indisponible";
-    document.querySelector(".moon-icon").textContent = data.moon.icon || "";
-    const moonrise = formatLunarEvent(data.moon.moonrise, data.moon.moonrise_status);
-    const moonset = formatLunarEvent(data.moon.moonset, data.moon.moonset_status);
-    document.querySelector("#moon-events").textContent = `Lever : ${moonrise} · Coucher : ${moonset}`;
-    document.querySelector("#moon-events").title = data.moon.source === "local"
-      ? "Horaires calculés localement sur la journée civile" : "";
+    for (const name of ["moonset", "moonrise"]) {
+      const times = data.moon[name];
+      const status = data.moon[`${name}_status`];
+      renderSkyTimes(name, status === "available" ? times : [], lunarEventFallback(status),
+        "Horaires calculés localement sur la journée civile");
+    }
+    renderLunarPhase(data.moon);
     weatherUnavailable = data.forecast.status === "unavailable";
     const metFallback = data.forecast.source === "met_norway";
     searchBlockedByWeather = weatherUnavailable || metFallback || data.forecast.stale === true;
@@ -851,12 +975,10 @@
     weatherUnavailable = false;
     searchBlockedByWeather = false;
     setSearchState(searchState);
-    for (const id of ["sunset", "sunrise", "moon-phase", "moon-events"]) {
-      const field = document.getElementById(id);
-      field.textContent = id === "moon-events" ? "Calcul des horaires lunaires…" : "—";
-      field.title = "";
+    for (const id of ["sunset", "sunrise", "moonset", "moonrise"]) {
+      renderSkyTimes(id, [], "Chargement…");
     }
-    document.querySelector(".moon-icon").textContent = "";
+    renderLunarPhase({ phase: "Chargement…" });
     document.querySelector("#chart").replaceChildren();
     document.querySelector("#api-link").hidden = true;
     document.querySelector("#recommendation-time").textContent = "Chargement des prévisions…";
@@ -888,7 +1010,10 @@
     } catch (error) {
       if (activeObservation === job) {
         document.querySelector("#recommendation-time").textContent = "Prévisions indisponibles";
-        document.querySelector("#moon-events").textContent = "Horaires lunaires indisponibles";
+        for (const id of ["sunset", "sunrise", "moonset", "moonrise"]) {
+          renderSkyTimes(id, [], "Horaire indisponible");
+        }
+        renderLunarPhase({});
         showError(`Prévisions indisponibles : ${error.message}`);
       }
       return false;
