@@ -44,7 +44,7 @@ Dans les variables serveur du service AstroLover, configurer les valeurs suivant
 | `OPEN_METEO_RELAY_URL` | `https://astrolover-weather-relay.pablo-mzcll.workers.dev/v1/forecast` |
 | `OPEN_METEO_RELAY_SECRET` | Même valeur que le secret `RELAY_SECRET` côté Cloudflare |
 
-Garder le secret hors du dépôt, de la configuration client et des journaux. Appliquer séparément la version AstroLover intégrant le transport. Maintenir le Worker fermé avec `RELAY_LIVE` absent jusqu’à l’autorisation du premier appel météo.
+Garder le secret hors du dépôt, de la configuration client et des journaux. Le fonctionnement avec le secret en place a été observé le 13 décembre 2026. Son renouvellement coordonné entre Cloudflare et Render reste à confirmer. Appliquer séparément la version AstroLover intégrant le transport. Maintenir le Worker fermé avec `RELAY_LIVE` absent jusqu’à l’autorisation du premier appel météo.
 
 **Le stockage SQLite de Render est éphémère.** Un redémarrage ou redéploiement peut faire perdre les prévisions, les compteurs locaux, les soldes amont mémorisés et les suspensions. Relever l’échéance de toute suspension avant l’opération. Si elle est encore en cours, laisser le Worker fermé jusqu’à son expiration, même si SQLite a été recréé. Les limites Open-Meteo restent applicables. Après cette vérification et sur autorisation, définir `RELAY_LIVE=1` et effectuer une validation réelle limitée. Le test réel rapporté le 13 décembre 2026 a reçu HTTP 200 et les en-têtes de quota. L’effet du relais sur la fréquence des 429 dans la durée reste à mesurer.
 

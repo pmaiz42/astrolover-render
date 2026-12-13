@@ -1793,11 +1793,14 @@ Cette entrée complète les phases historiques précédentes. Les faits de produ
 | --- | --- |
 | Open-Meteo via le Worker | HTTP 200, 48 heures de prévisions, fuseau `Europe/Zurich`. |
 | Comptabilité de la réponse | 1 unité, plafond minute annoncé de 600, solde de 599. Les en-têtes de quota sont arrivés via le relais. |
-| Render | Déploiement du commit miroir `5401b10b`, bulletin météo fonctionnel. |
+| Render | Déploiement réussi du commit miroir `5401b10b` à 11 h 03, heure suisse. Les huit variables d’environnement sont présentes. |
+| Bulletin et créneau | Bulletins météorologiques disponibles et calcul du créneau conseillé fonctionnel. Passage automatique au fuseau `Europe/Paris` pour le lieu testé. |
 | Recherche | HTTP 200 pour un rayon de 5 km. |
-| Calendrier | HTTP 200 pour les phases et les événements astronomiques. |
+| Calendrier | HTTP 200 pour les phases et les événements astronomiques. Calendrier et phases lunaires vérifiés dans l’interface. |
 | Journaux Render | Aucun nouveau 429 dans l’extrait consulté. Cela ne couvre pas toutes les périodes ni tous les utilisateurs. |
-| Nominatim | Ajout des quatre variables et nouveau déploiement réussi. Le résultat d’un géocodage réel reste à vérifier séparément. |
+| Nominatim | Géocodage inverse fonctionnel sur 39400 Saint-Claude, Bourgogne-Franche-Comté, France. `/api/v1/location` répond HTTP 200. Attribution OpenStreetMap et avertissement sur les coordonnées personnelles visibles. |
+
+La validation s’appuie sur l’interface et les journaux Render consultés après le dernier déploiement. Les fournisseurs peuvent encore connaître des pannes ou des limitations. SQLite reste éphémère sur Render et le renouvellement du secret du relais reste à confirmer.
 
 Les 429 rencontrés les 11 et 12 décembre motivent le choix du relais. Le 11, le relevé détaillé conservé identifie un 429 de la façade et son délai. Pour le 12, le signalement existe sans une paire requête/réponse amont horodatée et le contexte SQLite nécessaires pour attribuer le refus. Une IP sortante Render partagée peut réduire la capacité effective avant épuisement des compteurs locaux. Une suspension ou un solde déjà appris peut également bloquer l’envoi localement. Les rejeux Python utilisent des transports simulés et des bases de test, Node remplace `fetch` et Firefox utilise un serveur local. Ces campagnes ne consomment pas le quota des fournisseurs. [Diagnostic précédent](#incident-open-meteo-sur-render) · [IP sortantes Render](https://render.com/docs/outbound-ip-addresses)
 
