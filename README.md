@@ -15,6 +15,26 @@ Ce README décrit la mise en œuvre dans `Partie-2/`. Le projet TP3 comporte aus
 - Calendrier astronomique hebdomadaire avec sélection de date, disque de phase lunaire et emojis d’événements pour chaque jour. Le détail des événements est dans la carte Événements spéciaux.
 - API JSON pour consulter les données associées à un lieu et une date.
 
+## Architecture et flux de données
+
+```mermaid
+flowchart LR
+    B["Navigateur et Leaflet"] -->|"Page, bulletin, recherche et calendrier"| F["Flask derrière Gunicorn sur Render"]
+    B -->|"Tuiles et attribution"| OSM["OpenStreetMap"]
+    F -->|"Open-Meteo en mode relais"| W["Cloudflare Workers"]
+    W --> OM["Open-Meteo Forecast"]
+    F -->|"Transport direct si relais désactivé"| OM
+    F -->|"Secours du bulletin sur option"| M["MET Norway Compact"]
+    F -->|"Géocodage après sélection volontaire"| N["Nominatim"]
+    F -->|"Événements"| S["SpaceCatalog"]
+    F -->|"Éphémérides, phases et score"| L["Astronomy Engine et calculs locaux"]
+    F <-->|"Caches, quotas, pauses et annulations"| DB["Mémoire et SQLite"]
+```
+
+Flask sert l’interface et les routes JSON. La recherche utilise Open-Meteo pour évaluer les points terrestres, les éphémérides locales pour délimiter et qualifier la nuit, puis l’échantillonnage et le score pour proposer un meilleur point. MET Norway Compact peut fournir un bulletin de secours selon la configuration. Nominatim et SpaceCatalog sont interrogés directement depuis Python. Leaflet charge les tuiles depuis le navigateur. Le relais transporte uniquement les requêtes Open-Meteo. Les phases et événements lunaires civils, le calcul solaire de repli, le filtre terrestre et le score ne font aucun appel externe eux-mêmes.
+
+Le guide d’exploitation référence la configuration Render, la confidentialité du géocodage, les limites par fournisseur et le diagnostic de panne. [Exploitation et maintenance](EXPLOITATION.md)
+
 ## Installation et lancement
 
 Depuis le dossier `Partie-2/` :
@@ -54,6 +74,8 @@ Le contrat conserve les champs du bulletin Open-Meteo et ajoute `forecast.source
 
 
 ### Validation avant publication et retour arrière
+
+Pour les huit variables configurées et les options d’application des changements, consulter la référence d’exploitation. [Configuration Render](EXPLOITATION.md#configuration-render)
 
 Conserver Gunicorn à un worker et six threads. Render fournit `PORT`; la configuration se lie à cette valeur si elle existe. Le Blueprint GitLab vise `Partie-2`. Si Render utilise le miroir où cette partie est à la racine, vérifier la racine effective dans la configuration du service. Les chemins SQLite `OPEN_METEO_DB` et `MET_NORWAY_CACHE_DB` sont optionnels et restent éphémères sur Render gratuit. Le secours peut rester désactivé avec `MET_WEATHER_FALLBACK_ENABLED=0`.
 
@@ -241,11 +263,11 @@ Les prévisions valides sont partagées entre le bulletin et la recherche. Les l
 | `ASTRO_TWILIGHT_DEGREES`, `ASTRO_DARKNESS_SPAN_DEGREES` | 6, 12 |
 | `ASTRO_SAMPLE_MIN_KM`, `ASTRO_UCB_KAPPA` | 2 km, 1,5 |
 | `ASTRO_MIN_GAIN_HOURS`, `ASTRO_HOMOGENEITY_HOURS` | 0,05 h, 0,05 h |
-| `MET_NORWAY_USER_AGENT`, `PORT` | Identifiant de projet, 5000 |
+| `MET_NORWAY_USER_AGENT`, `PORT` | Vide par défaut, 5000 pour Flask en lancement direct |
 
 ## Relais Open-Meteo sur Cloudflare Workers
 
-Des réponses HTTP 429 ont été observées sur Render. Les éléments conservés ne permettent pas d’attribuer chaque incident au quota amont, à une sortie réseau partagée ou à une suspension locale déjà mémorisée. Dans son dépôt officiel, Open-Meteo documente une solution pour les Workers qui tient compte de l’en-tête `CF-Worker` sur les requêtes provenant des plages réseau Workers. Cette solution permet d’envisager un relais dédié. Elle conserve la limitation amont. [Explication d’Open-Meteo](https://github.com/open-meteo/open-meteo/issues/1726)
+Des réponses HTTP 429 ont été observées sur Render. Les éléments conservés ne permettent pas d’attribuer chaque incident au quota amont, à une sortie réseau partagée ou à une suspension locale déjà mémorisée. Dans son dépôt officiel, Open-Meteo documente une solution pour les Workers qui tient compte de l’en-tête `CF-Worker` sur les requêtes provenant des plages réseau Workers. Cette solution permet d’envisager un relais dédié. Elle conserve la limitation amont. [Recommandation Open-Meteo](https://open-meteo.com/en/terms) · [Incident #1726](https://github.com/open-meteo/open-meteo/issues/1726) · [Implémentation #1727](https://github.com/open-meteo/open-meteo/pull/1727)
 
 Le relais est désactivé par défaut. Une fois activé, Flask envoie le même GET de prévisions au Worker avec une authentification Bearer. Le Worker relaie les paramètres, le statut, le corps et les en-têtes de quota. Il ne rajoute ni cache ni rejeu. Le cache, les réservations et suspensions SQLite, la concurrence et le secours météo continuent d’être gérés par AstroLover.
 
@@ -255,7 +277,7 @@ Le relais est désactivé par défaut. Une fois activé, Flask envoie le même G
 | `OPEN_METEO_RELAY_URL` | `https://astrolover-weather-relay.pablo-mzcll.workers.dev/v1/forecast` exactement |
 | `OPEN_METEO_RELAY_SECRET` | Même valeur que `RELAY_SECRET` dans le Worker, enregistrée comme secret côté serveur |
 
-L’ouverture de l’accès amont nécessite séparément `RELAY_LIVE=1` côté Cloudflare. Le Worker a été signalé en mode désactivé avec zéro appel amont. La compatibilité a été testée avec des réponses simulées. La disponibilité réelle et l’effet sur les HTTP 429 restent à vérifier après autorisation. Une configuration incomplète bloque les nouveaux appels Open-Meteo et ne consomme pas de réservation. Une panne du relais ne déclenche aucun accès direct automatique.
+L’ouverture de l’accès amont nécessite séparément `RELAY_LIVE=1` côté Cloudflare. Le mode fermé a été vérifié avant le test réel. Le champ `upstream_calls: 0` de `/health` décrit cette route seulement. La compatibilité a été testée avec des réponses simulées. Le test réel du 13 décembre a réussi. L’effet à long terme sur les HTTP 429 reste à établir. Une configuration incomplète bloque les nouveaux appels Open-Meteo et ne consomme pas de réservation. Une panne du relais ne déclenche aucun accès direct automatique.
 
 Pour revenir explicitement au transport direct, définir `OPEN_METEO_RELAY_ENABLED=0` ou retirer cette variable, puis appliquer la configuration serveur. Pour couper les sorties du Worker, retirer `RELAY_LIVE` côté Cloudflare. Le basculement applicatif ne purge ni le cache, ni les compteurs, ni les suspensions. La persistance effective dépend du stockage Render.
 
@@ -277,6 +299,10 @@ Depuis `Partie-2`, exécuter `python -m unittest discover -s tests` pour Python 
 Les deux bancs responsive ont mesuré des largeurs de contenu effectives de 320, 360 et 480 px. Le banc relève la taille initiale de Leaflet, puis observe ses invalidations lors des changements de taille. [Scénarios et critères](tests/layout-stability.md)
 
 Avec SciPy installé pour la comparaison uniquement, exécuter `PYTHONPATH=. python tests/benchmark_search.py` pour comparer grille historique, FPS, triangulation barycentrique et GP sur des champs synthétiques à graine fixe. `PYTHONPATH=. python tests/benchmark_pipeline.py` mesure les recherches de bout en bout avec les sources antérieures du commit `aa60beb` et une latence simulée de 20 ms par appel. Le regret mesure l’écart au meilleur point du réservoir discret, en heures équivalentes.
+
+La campagne complète après intégration du relais a obtenu **173 tests Python et 213 sous-tests**, **30 tests JavaScript**, **70 contrôles desktop-fit et 630 vérifications de titres**, **576 contrôles Firefox sans interface et 600 avec interface**. La campagne ciblée ultérieure a obtenu **85 tests Python et 170 sous-tests**, **36 vérifications Node** et trois contrôles croisés Python–Worker. Ces résultats recouvrent des tests déjà exercés et ne s’additionnent pas aux suites complètes. [Exécution hors ligne](tests/layout-stability.md)
+
+Le 13 décembre 2026, les résultats rapportés en production ont confirmé le bulletin via Cloudflare, la recherche à 5 km, les phases et les événements. Aucun nouveau 429 n’a été relevé dans les journaux consultés. Les quatre variables Nominatim ont été ajoutées et le redéploiement est rapporté réussi. La validation fonctionnelle du géocodage reste à consigner. [Validation du 13 décembre](SUIVI_OPTIMISATIONS.md#validation-du-13-décembre-2026)
 
 ### Mesures locales
 
@@ -351,7 +377,7 @@ Les routes `/` et `/health` ne prennent aucune date. Les entrées hors domaine d
 
 Le bulletin expose les liens de provenance Open-Meteo et distingue les calculs locaux Astronomy Engine des données MET Norway. Le déplacement de la carte au clavier utilise les commandes natives de Leaflet. Les longitudes restent normalisées à l’antiméridien et le géocodage est désactivé par défaut. L’attribution des tuiles est configurable avec `MAP_ATTRIBUTION` lorsque `MAP_TILE_URL` est remplacée. Le calendrier conserve le focus lors de ses actualisations et le graphique fournit les valeurs avec leurs instants locaux et UTC aux lecteurs d’écran.
 
-La sauvegarde stable GitLab `22ad312` et son miroir GitHub `e2dfe86` ont pour référence 163 tests Python, 193 sous-tests et 27 tests JavaScript. Ces chiffres décrivent la sauvegarde historique. Le bilan de la version actuelle figure dans la section de validation hors ligne.
+La sauvegarde historique GitLab `22ad312` et son miroir GitHub `e2dfe86` ont pour référence 163 tests Python, 193 sous-tests et 27 tests JavaScript. Ces chiffres décrivent la sauvegarde historique. Le bilan de la version actuelle figure dans la section de validation hors ligne.
 
 Les routes de bulletin et de recherche partagent une admission locale bornée à cinq traitements simultanés, laissant un thread de la configuration Gunicorn disponible pour les opérations légères. Une saturation temporaire répond 503 et les routes `/health` et d’annulation restent indépendantes de cette admission. Les appels MET refusent les corps dépassant 512 Kio avant décodage JSON. Open-Meteo et SpaceCatalog refusent les corps dépassant 2 Mio. Les transports HTTP utilisent des délais de connexion et de lecture bornés. La recherche possède une échéance coopérative de 30 secondes. Cette échéance n’est pas une garantie absolue contre un transport bloqué au niveau du système. Avec Requests, la limite de taille est contrôlée après réception du contenu par la bibliothèque. Une lecture progressive strictement bornée nécessiterait un transport streaming dédié.
 

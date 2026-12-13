@@ -63,3 +63,20 @@ Sous 500 px, le banc dimensionne directement la zone de contenu et vérifie `inn
 | Firefox avec interface | 600 contrôles réussis, dont 24 en fenêtre maximisée |
 | Suites Python et JavaScript | 165 tests Python, 196 sous-tests et 30 tests JavaScript réussis |
 | Intégrité | 65 fichiers de `Partie-1` identiques à `22ad312`, octets et modes Git compris |
+
+## Campagnes et exécution hors ligne
+
+Préparer l’environnement Python à partir de `requirements.txt`, Node.js et Firefox avant de couper l’accès réseau. Depuis `Partie-2`, utiliser les commandes suivantes dans l’environnement de test.
+
+```bash
+python -m unittest discover -s tests
+node --test tests/*.cjs
+node cloudflare/weather-relay/test-worker.mjs
+PYTHONPATH=. python tests/check_firefox_layout.py --desktop-fit
+PYTHONPATH=. python tests/check_firefox_layout.py
+PYTHONPATH=. python tests/check_firefox_layout.py --headed
+```
+
+Les tests Python remplacent les transports concernés et utilisent des fixtures ou des bases temporaires. Les tests Node du Worker remplacent `fetch` dès le chargement du scénario. Firefox utilise Flask sur localhost, des tuiles simulées, une politique de contenu locale et un profil qui bloque les sorties externes. La commande avec interface nécessite une session graphique. Pour un contrôle strict, bloquer les sorties réseau tout en gardant localhost accessible. N’utiliser ni le serveur Flask de production ni l’URL publique du Worker pour ces essais.
+
+La campagne complète de l’intégration Cloudflare valide **173 tests Python et 213 sous-tests**, **30 tests JavaScript**, **70 contrôles desktop-fit et 630 vérifications de titres**, **576 responsive sans interface et 600 avec interface**. La campagne ciblée ultérieure a validé **85 tests Python et 170 sous-tests**, les **36 vérifications Node du Worker** et trois requêtes sérialisées par Requests via le Worker local. Les deux campagnes couvrent des scénarios communs. La validation réelle du 13 décembre est consignée à part dans l’historique. [Historique et validation en production](../SUIVI_OPTIMISATIONS.md#validation-du-13-décembre-2026)
