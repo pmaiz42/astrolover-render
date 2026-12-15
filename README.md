@@ -52,6 +52,14 @@ L’application doit pouvoir accéder à Internet pour interroger ses fournisseu
 
 Le navigateur charge les tuiles raster directement auprès d’OpenStreetMap par défaut. `MAP_TILE_URL` permet de configurer un autre modèle HTTPS contenant `{z}`, `{x}` et `{y}`. Si le fournisseur change, vérifier ses conditions et l’attribution applicable. Aucun stockage local de tuiles en dehors du cache HTTP du navigateur. [Politique des tuiles OSMF](https://operations.osmfoundation.org/policies/tiles/)
 
+L’interface utilise les photographies locales `static/images/solar-eclipse.jpg` et `static/images/moon-mountains.jpg` comme arrière-plans découpés des blocs, avec voiles CSS séparés du texte. Les prévisions météo sont désormais affichées en permanence ; le contrôle repliable n’est plus utilisé.
+
+Le fond et les gouttières utilisent `--dashboard-background: #203c4d`. Le script `static/moon-mask.js` découpe chacune des deux couches non répétées par un masque SVG de cinq rectangles arrondis. Les coordonnées sont relatives à la couche. Le calcul initial est repris par `ResizeObserver` sur les cartes et la couche, ou au redimensionnement de la fenêtre en secours.
+
+À gauche, `.solar-photo-layer` couvre Lieu, Date, Créneau, Recherche et Météo. Pour une largeur de colonne W en pixels CSS, le facteur d’échelle du JPEG 1200 × 1600 est `s = 1,15 × W / 1200`. X vaut `−62 × min(1, W / 930)` px. Y vaut `haut relatif du créneau + hauteur du créneau / 3 − 1023,5 × s`. L’ancien −576 px reste une valeur de secours CSS. Les voiles blancs de 50 % et bleu météo de 60 % (36, 63, 85) sont indépendants du cadrage.
+
+À droite, `.moon-photo-layer` couvre le calendrier et les quatre cartes astronomiques. Le JPEG 1600 × 1200 garde le décalage (−26, −491) px et une largeur de 1,55 fois `--photo-column-width`. Le voile commun passe par 35, 50, 75 et 90 % de blanc à 0, 25, 55 et 100 % de la hauteur. Le cadrage fixe peut laisser apparaître uniquement le fond sous le voile sur petit écran. La carte et le pied de page commun restent hors masque.
+
 ## Déploiement public sur Render
 
 Le dépôt contient `render.yaml` à sa racine. Il configure un service web Python gratuit dans la région de Francfort, dont le dossier d’application est `Partie-2/`. Render installe les dépendances, démarre Flask avec Gunicorn et vérifie `/health`. Pour la première validation locale et Render, la configuration déclare un worker et six threads, avec un délai Gunicorn de 90 secondes et sans préchargement.
@@ -98,9 +106,9 @@ Sur ordinateur, les deux colonnes principales sont de même largeur. La grille u
 
 | Groupe | Cartes de même hauteur |
 | --- | --- |
-| A | Lieu choisi, Date choisie, Soleil, Lune |
-| B | Créneau conseillé, Événements astronomiques (calendrier) |
-| C | Phase lunaire, Événements spéciaux |
+| A | Créneau conseillé, Soleil, Lune |
+| B | Lieu choisi, Date choisie, Événements astronomiques (calendrier) |
+| C | Rechercher un meilleur endroit, Phase lunaire, Événements spéciaux |
 
 Sous le calendrier, Soleil et Événements spéciaux se partagent la hauteur en 60/40 à gauche, Phase lunaire et Lune en 40/60 à droite. Les deux sous-colonnes sont égales et la gouttière de 12 px est déduite avant le partage. Soleil et Lune présentent coucher et lever avec les mêmes conventions d’icônes et de dates locales. Les horaires de la Lune couvrent la journée civile locale et distinguent horaire disponible, absence d’événement et calcul indisponible. La carte Phase lunaire affiche le disque, le nom complet, l’illumination et « À midi local ». Le disque du jour sélectionné correspond à celui du calendrier. Le pourcentage d’illumination est affiché uniquement dans la carte Phase lunaire.
 
@@ -108,9 +116,9 @@ Chaque case aligne le jour abrégé à gauche, le disque exactement au centre et
 
 La carte Événements spéciaux affiche un titre court en français et en gras pour chaque événement, puis une description plus petite sur la ligne suivante. Les descriptions prédéfinies sont condensées avec leurs précautions scientifiques. Les textes de l’API restent disponibles dans le JSON des événements et les contenus longs défilent dans la carte.
 
-La météo commence sous le Créneau conseillé. Ouverte, elle occupe la moitié de la zone inférieure gauche après réservation du pied de page et de sa gouttière. L’autre moitié reste libre. Le graphique garde sa largeur et les barres conservent leurs proportions relatives. Fermé, le volet montre son seul en-tête. Leaflet utilise l’espace restant à droite et s’ajuste à sa taille.
+Sur bureau, le créneau et sa description sont centrés verticalement sous le titre. Les titres du créneau et de la recherche reprennent le gris bleu de Lieu et Date. Une gouttière opaque de 12 px sépare les deux cartes sans ombre intérieure. La météo permanente et la carte partagent les mêmes dimensions, avec un pied de page commun 12 px sous leurs bords inférieurs.
 
-À surface utile constante, les changements de contenu et l’état de la météo laissent les autres blocs en place, y compris le pied et l’emplacement du lien JSON. Les neuf titres de bloc partagent la même typographie et restent visibles en haut à gauche à 12 px des bords, y compris le titre du volet météo pendant son défilement. Dans Créneau conseillé, le bouton de recherche est aligné avec le curseur du rayon aux cinq tailles de bureau et placé à 12 px des bords droit et inférieur. Les commandes restent visibles et les explications longues défilent séparément. Les textes longs défilent à l’intérieur de leur carte. Si la fenêtre est étroite, les colonnes s’empilent. Si la hauteur disponible est insuffisante, le défilement vertical de la page conserve l’accès au contenu. [Guide de stabilité](tests/layout-stability.md)
+Les commandes de recherche restent à hauteur constante dans les sept états. Le retrait droit est de 12 px. Le retrait inférieur suit le remplissage de la carte (10 px ou 4 px en largeur réduite). Sur mobile, les commandes s’empilent. [Guide de stabilité](tests/layout-stability.md)
 
 ## Sources de données
 
@@ -285,9 +293,13 @@ Les sources originales du Worker et les tests hors ligne sont conservés dans `c
 
 ## Validation hors ligne
 
+Le 15 décembre 2026, les essais locaux hors ligne ont réussi avec Python 3.13.5 (177 tests dont 4 photographiques), Node 24.24.0 (30 tests du client et 36 contrôles du relais simulé) et Firefox 153.9.0esr (85 états de bureau, 850 contrôles de titres, 288 mesures responsive sans interface et 300 avec interface). Les 15 captures de bureau comparées avant et après nettoyage CSS sont identiques pixel par pixel hors de la carte Leaflet. Les résultats historiques avec deux états du volet météo restent consignés plus bas.
+
+Générer d’abord les captures Firefox avec `PYTHONPATH=. python tests/check_firefox_layout.py --desktop-fit` pour le test des pixels avec ImageMagick. Le test peut sinon être ignoré ou lire une campagne antérieure. Les résultats de référence figurent dans [le suivi](SUIVI_OPTIMISATIONS.md#référence-graphique).
+
 Depuis `Partie-2`, exécuter `python -m unittest discover -s tests` pour Python et `node --test tests/*.cjs` pour JavaScript. Les tests cartographiques vérifient les requêtes hebdomadaires d’événements et de phases, l’indépendance du réglage du rayon et le fonctionnement du calendrier sans Leaflet.
 
-| Contrôle final | Résultat |
+| Campagne historique avec météo repliable | Résultat |
 | --- | --- |
 | Python | 165 tests et 196 sous-tests réussis |
 | JavaScript | 30 tests réussis |
@@ -389,7 +401,7 @@ Le calendrier sépare la date d’observation, la semaine visible et le fuseau c
 
 ### Démonstration hors ligne
 
-Depuis `Partie-2`, avec l’environnement Python d’AstroLover activé, lancer `ASTRO_SIM_LOCATION=long python simulate.py`. Ouvrir ensuite <http://127.0.0.1:5050> dans Firefox et sélectionner un point sur la carte. Les tuiles et les réponses des API sont servies localement. L’événement fictif des Géminides porte l’emoji ☄️ de sa catégorie, comme dans les réponses de production. Les phases hebdomadaires utilisent le calcul Astronomy Engine réel sur la machine. `ASTRO_SIM_LOCATION` accepte `court`, `long`, `off` ou `error`. `ASTRO_SIM_WEATHER` accepte `open_meteo`, `met_norway` ou `erreur`. Pour rejouer les redimensionnements successifs sans rechargement, lancer `PYTHONPATH=. python tests/check_firefox_layout.py`. Ajouter `--headed` pour vérifier les fenêtres Firefox avec leurs barres visibles, en mode normal et maximisé. Les mesures et captures sont écrites sous `/tmp/astrolover-responsive-*`. Pour vérifier le budget du tableau de bord sur les cinq tailles utiles de référence, lancer `PYTHONPATH=. python tests/check_firefox_layout.py --desktop-fit`. Ce mode sans interface graphique compte 70 contrôles de mise en page et 630 vérifications de titres. Il contrôle le débordement du document, la stabilité des rectangles et la visibilité du bas de la carte, des crédits et du lien JSON dans les états de référence. [Scénarios et critères](tests/layout-stability.md)
+Depuis `Partie-2`, avec l’environnement Python d’AstroLover activé, lancer `ASTRO_SIM_LOCATION=long python simulate.py`. Ouvrir ensuite <http://127.0.0.1:5050> dans Firefox et sélectionner un point sur la carte. Les tuiles et les réponses des API sont servies localement. L’événement fictif des Géminides porte l’emoji ☄️ de sa catégorie, comme dans les réponses de production. Les phases hebdomadaires utilisent le calcul Astronomy Engine réel sur la machine. `ASTRO_SIM_LOCATION` accepte `court`, `long`, `off` ou `error`. `ASTRO_SIM_WEATHER` accepte `open_meteo`, `met_norway` ou `erreur`. Pour rejouer les redimensionnements successifs sans rechargement, lancer `PYTHONPATH=. python tests/check_firefox_layout.py`. Ajouter `--headed` pour vérifier les fenêtres Firefox avec leurs barres visibles, en mode normal et maximisé. Les mesures et captures sont écrites sous `/tmp/astrolover-responsive-*`. Pour vérifier le budget du tableau de bord sur les cinq tailles utiles de référence, lancer `PYTHONPATH=. python tests/check_firefox_layout.py --desktop-fit`. Ce mode sans interface graphique compte 85 contrôles de mise en page et 850 vérifications de titres. Il contrôle le débordement du document, la stabilité des rectangles et la visibilité du bas de la carte, des crédits et du lien JSON dans les états de référence. [Scénarios et critères](tests/layout-stability.md)
 
 ### Activation conditionnelle du géocodage
 

@@ -50,11 +50,17 @@ if desktop_fit:
         if path == '/api/v1/observation' and sim.scenario == 'bulletin-error':
             return jsonify(error='Bulletin indisponible'), 503
         if path == '/api/v1/best-location':
-            time.sleep(.2)
+            if sim.scenario == 'search-error':
+                return jsonify(error='Indisponible'), 503
+            if sim.scenario == 'no-result':
+                return jsonify(status='no_better_location', message='Aucun meilleur endroit.')
+            time.sleep(.45)
             return jsonify(status='better_found', partial=True,
                            best_location={'latitude': float(request.args['lat']) + .005,
                                           'longitude': float(request.args['lon']), 'distance_km': .6},
                            improvement={'estimated_quality_hours': .4})
+        if path == '/api/v1/observation' and sim.scenario == 'applying':
+            time.sleep(.55)
         response = original_offline()
         if path == '/api/v1/events' and sim.scenario != 'erreur':
             data = response.get_json()
@@ -193,10 +199,11 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                                 const search = document.querySelector('#search-button');
                                 const radius = document.querySelector('#search-radius');
                                 const returnLocation = document.querySelector('#return-location');
-                                const recommendation = search.closest('.recommendation-section');
+                                const recommendation = search.closest('.search-card');
                                 const searchBox = search.getBoundingClientRect();
                                 const radiusBox = radius.getBoundingClientRect();
                                 const card = recommendation.getBoundingClientRect();
+                                const status = recommendation.querySelector('#search-status');
                                 const fullyVisible = (control, box) =>
                                   control.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
                                   box.width > 0 && box.height > 0 &&
@@ -215,7 +222,7 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                                   stable: performance.timeOrigin === window.layoutSample,
                                   box, top: get('.selection-card,.calendar'), cols: get('.panel,.content-space'),
                                   skyCards: get('.sky-card'), skyColumns: get('.sky-column'),
-                                  map: get('#map')[0], weather: get('details')[0], chart: get('#chart')[0],
+                                  map: get('#map')[0], weather: get('.forecast-section')[0], chart: get('#chart')[0],
                                   type: parseFloat(getComputedStyle(document.querySelector('#app-title')).fontSize),
                                   api: get('#api-link')[0],
                                   search: {
@@ -224,9 +231,14 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                                     returnVisible: returnLocation.hidden ||
                                       fullyVisible(returnLocation, returnLocation.getBoundingClientRect()),
                                     right: card.right - searchBox.right,
+                                    inset: parseFloat(getComputedStyle(recommendation).paddingBottom),
+                                    overflow: status.scrollHeight > status.clientHeight + 1 ||
+                                      [...recommendation.querySelectorAll('button,.search-row,.search-controls')].some(el =>
+                                      el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1),
                                     bottom: card.bottom - searchBox.bottom,
                                     alignment: (searchBox.top + searchBox.bottom - radiusBox.top - radiusBox.bottom) / 2,
                                     sameRow: radiusBox.right <= searchBox.left,
+                                    rects: Object.fromEntries(['.search-card','.search-heading','#search-status','.recommendation-actions','.search-controls','#search-radius','#search-button','#return-location'].map(s => [s, get(s)[0]])),
                                   },
                                   lunarCalendar: [...document.querySelectorAll('.calendar-day')].map(cell => {
                                     const heading = cell.querySelector('.calendar-day-heading');
@@ -250,7 +262,7 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                                   }),
                                   moonIllumination: document.querySelector('#moon-illumination').innerText,
                                   titles: [...document.querySelectorAll('.block-title')].map(heading => {
-                                    const block = heading.closest('.selection-card,.recommendation-section,.forecast-section,.calendar,.sky-card');
+                                    const block = heading.closest('.selection-card,.recommendation-card,.search-card,.forecast-section,.calendar,.sky-card');
                                     const origin = rect(block);
                                     const position = rect(heading);
                                     const style = getComputedStyle(heading);
@@ -262,7 +274,7 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                                   fixedRects: Object.fromEntries([
                                     '.content-card', '.panel-intro', '.selection-card',
                                     '.calendar', '.calendar-header', '.calendar-days', '.calendar-day',
-                                    '.recommendation-section', '.panel-bottom', '.sky-overview',
+                                    '.recommendation-section', '.recommendation-card', '.search-card', '.panel-bottom', '.sky-overview',
                                     '.sky-card', '.map-area', '#map', '.leaflet-control-attribution',
                                     '.panel-footer', '#api-link',
                                   ].map(selector => [selector, get(selector)])),
@@ -281,6 +293,7 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                 assert sorted(title['name'] for title in titles) == sorted((
                     'Lieu choisi', 'Date choisie', 'Créneau conseillé', 'Prévisions météo',
                     'Événements astronomiques', 'Soleil', 'Phase lunaire', 'Événements spéciaux', 'Lune',
+                    'Rechercher un meilleur endroit',
                 )), titles
                 for title in titles:
                     assert title['visible'], title
@@ -291,7 +304,11 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
             def assert_search_controls(state):
                 search = state['search']
                 assert search['buttonVisible'] and search['radiusVisible'] and search['returnVisible'], search
-                assert abs(search['right'] - 12) < .04 and abs(search['bottom'] - 12) < .04, search
+                assert abs(search['right'] - 12) < .04 and abs(search['bottom'] - search['inset']) < .04, search
+                assert not search['overflow'] and search['rects']['#search-radius'][2] >= 64, search
+                for selector, other in zip(('.recommendation-card', '.search-card'), state['skyCards']):
+                    box = state['fixedRects'][selector][0]
+                    assert abs(box[1]-other[1]) < .04 and abs(box[3]-other[3]) < .04, box
                 assert search['sameRow'] and abs(search['alignment']) < .04, search
 
             def assert_lunar_calendar(state, *, loaded=False):
@@ -391,11 +408,22 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                 map_click()
                 wait("return document.querySelector('#place-administration').textContent.length > 300 && !document.querySelector('#api-link').hidden")
                 check(reference, "adresse longue")
+                sim.scenario = 'applying'
                 js("document.querySelector('#search-button').click()")
                 wait("return document.querySelector('#search-button').getAttribute('aria-busy') === 'true'")
                 check(reference, "recherche en cours")
+                wait("return !document.querySelector('#return-location').hidden && document.querySelector('#search-button').disabled")
+                check(reference, "disponible")
                 wait("return !document.querySelector('#return-location').hidden && document.querySelector('#search-status').textContent.includes('gain')")
                 check(reference, "résultat de recherche")
+                sim.scenario = 'open_meteo'
+                js("document.querySelector('#return-location').click()")
+                wait("return document.querySelector('#return-location').hidden && !document.querySelector('#api-link').hidden")
+                check(reference, "retour")
+                for sim.scenario, message in [('no-result', 'Aucun meilleur'), ('search-error', 'Recherche indisponible')]:
+                    js("document.querySelector('#search-button').click()")
+                    wait(f"return document.querySelector('#search-status').textContent.includes('{message}')")
+                    check(reference, sim.scenario)
 
                 sim.scenario = 'met_norway'
                 js("document.querySelector('#calendar-days button').click()")
@@ -487,8 +515,8 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                                     cmd('SetWindowRect', width=outer['width'] + width - inner_width,
                                         height=outer['height'] + height - inner_height)
                         measured = []
-                        for opened in (False, True):
-                            js("document.querySelector('details').open=arguments[0]; scrollTo(0,0);", opened)
+                        for opened in (True,):
+                            js("document.querySelector('#chart').scrollIntoView({block: 'nearest'}); scrollTo(0,0);", opened)
                             wait("""
                                 const map = document.querySelector('#map');
                                 const [width, height] = window.lastLeafletSize || window.initialLeafletSize;
@@ -496,6 +524,23 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                             """)
                             m = measure_layout()
                             measured.append(m)
+                            assert js("""
+                                function uniquePhoto(selector, filename) {
+                                  const layer = document.querySelector(selector);
+                                  const style = getComputedStyle(layer);
+                                  const painted = [...document.querySelectorAll('.content-card, .content-card *')]
+                                    .filter(el => getComputedStyle(el).backgroundImage.includes(filename));
+                                  return painted.length === 1 && painted[0] === layer &&
+                                    style.visibility === 'visible' && style.backgroundRepeat === 'no-repeat' &&
+                                    (decodeURIComponent(style.maskImage).match(/<rect /g) || []).length === 5;
+                                }
+                                return uniquePhoto('.solar-photo-layer', 'solar-eclipse.jpg') &&
+                                  uniquePhoto('.moon-photo-layer', 'moon-mountains.jpg') &&
+                                  ['html','.content-card','.content-space'].every(s =>
+                                    getComputedStyle(document.querySelector(s)).backgroundColor === 'rgb(32, 60, 77)');
+                            """), (width, height)
+                            assert not m['search']['overflow'], m['search']
+                            assert m['search']['rects']['#search-radius'][2] >= 64, m['search']
                             a, b, c = m['top']
                             assert m['stable'] and m['dpr'] == 1, m
                             if narrow:
@@ -512,14 +557,20 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                             available = m['skyColumns'][0][3] - 12
                             assert abs(sun[3] - .6 * available) < .05, m
                             assert abs(events[3] - .4 * available) < .05, m
-                            assert all(abs(card[3] - sun[3]) < .05 for card in (a, b, moon)), m
-                            assert abs(recommendation[3] - c[3]) < .05, m
-                            assert abs(events[3] - phase[3]) < .05, m
+                            if m['desktop']:
+                                assert abs(recommendation[3] - m['skyColumns'][0][3]) < .05, m
+                                assert abs(events[1] + events[3] - moon[1] - moon[3]) < .05, m
                             assert abs(sun[2] - moon[2]) < .05, m
                             if m['desktop']:
                                 assert abs(a[1] - c[1]) < .04, m
                                 assert abs(m['cols'][0][2] - m['cols'][1][2]) < .04, m
-                                assert abs(m['map'][1] - m['weather'][1] - events[3] - 12) < .05, m
+                                assert abs(a[1] - m['top'][2][1]) < 1, m
+                                assert abs(recommendation[1] + recommendation[3] - events[1] - events[3]) < 1, m
+                                assert abs(recommendation[1] + recommendation[3] - moon[1] - moon[3]) < 1, m
+                                assert abs(m['weather'][1] - m['map'][1]) < 1, m
+                                assert abs(m['weather'][3] - m['map'][3]) < 1, m
+                                assert abs(m['weather'][2] - m['map'][2]) < 1, m
+                                assert m['chart'][3] > 0 and m['chart'][3] < m['weather'][3], m
                             assert m['api'][2] > 0, m
                             if desktop_fit:
                                 assert_uniform_titles(m)
@@ -528,12 +579,22 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                                 assert (m['innerWidth'], m['innerHeight']) == (width, height), m
                                 assert (m['clientWidth'], m['clientHeight']) == (width, height), m
                                 assert m['scrollHeight'] == m['clientHeight'] and m['footerVisible'], m
-                                if opened:
-                                    closed, current = measured
-                                    assert_stable(closed, current, "ouverture météo")
-                                    bottom = current['fixedRects']['.panel-bottom'][0]
-                                    footer = current['fixedRects']['.panel-footer'][0]
-                                    assert abs(current['weather'][3] * 2 - (bottom[3] - footer[3] - 12)) < .05, current
+                                current = measured[0]
+                                bottom = current['fixedRects']['.panel-bottom'][0]
+                                footer = current['fixedRects']['.panel-footer'][0]
+                                assert abs(current['weather'][3] - bottom[3]) < .05, current
+                                for surface in (current['weather'], current['map']):
+                                    assert abs(footer[1] - surface[1] - surface[3] - 12) < .05, surface
+                                assert abs(footer[2] - 2 * bottom[2] - 12) < .05, footer
+                                assert js("""
+                                    const style = selector => getComputedStyle(document.querySelector(selector));
+                                    const wrapper = style('.recommendation-section');
+                                    return wrapper.boxShadow === 'none' && wrapper.backgroundImage === 'none'
+                                      && wrapper.backgroundColor === 'rgba(0, 0, 0, 0)'
+                                      && style('.content-card').backgroundColor === 'rgb(32, 60, 77)'
+                                      && ['#recommendation-heading','#search-heading'].every(s =>
+                                        style(s).color === style('#place-title').color);
+                                """)
                             measurements.append(dict(scenario=sim.scenario, lookup=sim.lookup, stage=index,
                                                      requestedSize=[width, height], simulatedViewport=narrow,
                                                      opened=opened, maximized=maximized, **m))
@@ -552,12 +613,17 @@ with tempfile.TemporaryDirectory(prefix='astro-ff-') as profile:
                                 assert_stable(reference, state, ((width, height), stage))
                                 assert_uniform_titles(state)
                                 assert_search_controls(state)
+                                for control in ('#search-button', '#search-radius'):
+                                    before, after = (s['search']['rects'][control] for s in (reference, state))
+                                    assert all(abs(before[i]-after[i]) < .04 for i in (1,3)), (stage, before, after)
+                                if stage in ('résultat de recherche', 'search-error'):
+                                    snapshot(f'{width}-{stage}')
                                 assert_lunar_calendar(state)
                                 assert all(abs(a-b) < .04 for a,b in zip(reference['weather'], state['weather'])), (
                                     stage, reference['weather'], state['weather']
                                 )
                                 measurements.append(dict(stage=stage, **state))
-                            check_content_changes(measured[1], check)
+                            check_content_changes(measured[0], check)
                     if not desktop_fit:
                         assert sum(path.endswith('/location') for path, _ in sim.calls) == count_before
                     print(sim.scenario, sim.lookup, len(measurements), flush=True)

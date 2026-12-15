@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from threading import BoundedSemaphore
 from datetime import date, timedelta
+from threading import BoundedSemaphore
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 

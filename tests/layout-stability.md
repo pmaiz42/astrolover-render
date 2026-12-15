@@ -1,21 +1,27 @@
 # Stabilité de la grille AstroLover
 
-La référence est le tableau de bord avec la météo ouverte et aucun événement spécial. À taille de fenêtre constante, le contenu laisse les blocs principaux aux mêmes positions et dimensions. Les grilles prennent leur hauteur dans la surface utile du navigateur (`100dvh`, marges de 12 px déduites). Les deux colonnes principales de bureau, de même largeur, ont des rangées réservées indépendantes.
+La référence est le tableau de bord avec le bulletin météo toujours visible et aucun événement spécial. À taille de fenêtre constante, le contenu laisse les blocs principaux aux mêmes positions et dimensions. Les grilles prennent leur hauteur dans la surface utile du navigateur (`100dvh`, marges de 12 px déduites). Les deux colonnes principales de bureau, de même largeur, ont des rangées réservées indépendantes.
+
+Le fond et les gouttières utilisent `--dashboard-background: #203c4d`. Le script `static/moon-mask.js` découpe chacune des deux couches non répétées par un masque SVG de cinq rectangles arrondis. Les coordonnées sont relatives à la couche. Le calcul initial est repris par `ResizeObserver` sur les cartes et la couche, ou au redimensionnement de la fenêtre en secours.
+
+À gauche, `.solar-photo-layer` couvre Lieu, Date, Créneau, Recherche et Météo. Pour une largeur de colonne W en pixels CSS, le facteur d’échelle du JPEG 1200 × 1600 est `s = 1,15 × W / 1200`. X vaut `−62 × min(1, W / 930)` px. Y vaut `haut relatif du créneau + hauteur du créneau / 3 − 1023,5 × s`. L’ancien −576 px reste une valeur de secours CSS. Les voiles blancs de 50 % et bleu météo de 60 % (36, 63, 85) sont indépendants du cadrage.
+
+À droite, `.moon-photo-layer` couvre le calendrier et les quatre cartes astronomiques. Le JPEG 1600 × 1200 garde le décalage (−26, −491) px et une largeur de 1,55 fois `--photo-column-width`. Le voile commun passe par 35, 50, 75 et 90 % de blanc à 0, 25, 55 et 100 % de la hauteur. Le cadrage fixe peut laisser apparaître uniquement le fond sous le voile sur petit écran. La carte et le pied de page commun restent hors masque.
 
 | Groupe | Cartes de même hauteur |
 | --- | --- |
-| A | Lieu choisi, Date choisie, Soleil, Lune |
-| B | Créneau conseillé, Événements astronomiques (calendrier) |
-| C | Phase lunaire, Événements spéciaux |
+| A | Créneau conseillé, Soleil, Lune |
+| B | Lieu choisi, Date choisie, Événements astronomiques (calendrier) |
+| C | Rechercher un meilleur endroit, Phase lunaire, Événements spéciaux |
 
-Après déduction de la gouttière de 12 px, Soleil et Événements spéciaux se partagent la hauteur à gauche en 60/40. Phase lunaire et Lune suivent 40/60 à droite. La météo commence sous le Créneau conseillé, plus haut que Leaflet. Après réservation du pied de page et de sa gouttière, le volet ouvert couvre la première moitié de la zone restante. La seconde reste libre. Fermé, il affiche son en-tête dans le même espace réservé. Le pied de page reste en place et le lien JSON conserve son emplacement pendant le chargement et les erreurs.
+Sur bureau, le créneau et sa description sont centrés verticalement sous le titre. Les titres du créneau et de la recherche reprennent le gris bleu de Lieu et Date. Une gouttière opaque de 12 px sépare les deux cartes sans ombre intérieure. La météo permanente et la carte partagent les mêmes dimensions, avec un pied de page commun 12 px sous leurs bords inférieurs.
 
-La règle `.block-title` s’applique aux neuf titres des groupes et du volet météo. Elle utilise la famille héritée, la taille `--text-secondary`, une graisse de 750, une hauteur de ligne de 1,25, un espacement des lettres de `0.08em`, les majuscules et l’alignement à gauche. Le retrait supérieur et gauche est de 12 px. Le titre principal AstroLover conserve sa propre règle.
+La règle `.block-title` s’applique aux dix titres des groupes et du bulletin météo. Elle utilise la famille héritée, la taille `--text-secondary`, une graisse de 750, une hauteur de ligne de 1,25, un espacement des lettres de `0.08em`, les majuscules et l’alignement à gauche. Le retrait supérieur et gauche est de 12 px. Le titre principal AstroLover conserve sa propre règle.
 
 ## Rendu des blocs
 
-- **Titres.** Le titre de Créneau conseillé reste hors de la zone défilante. Le titre du volet météo reste en haut pendant le défilement, et le titre Événements astronomiques respecte le même retrait supérieur même sur deux lignes.
-- **Recherche.** Le bouton « Trouver un meilleur endroit » et le curseur du rayon occupent une zone réservée, séparée des explications défilantes. Aux cinq dimensions de bureau, ils sont alignés sur la même ligne et le bouton est à 12 px des bords droit et inférieur. Le bouton de retour reste visible quand il est proposé. Les commandes peuvent se répartir sur plusieurs lignes dans les cartes étroites.
+- **Titres.** Le titre de Créneau conseillé reste hors de la zone défilante. Le titre météo défile avec le contenu, et le titre Événements astronomiques respecte le même retrait supérieur même sur deux lignes.
+Les commandes de recherche restent à hauteur constante dans les sept états. Le retrait droit est de 12 px. Le retrait inférieur suit le remplissage de la carte (10 px ou 4 px en largeur réduite). Sur mobile, les commandes s’empilent.
 - **Calendrier.** Le jour abrégé et le numéro restent sur la même ligne que le disque lunaire, centré dans la case. Les retraits latéraux symétriques s’adaptent jusqu’à 8 px sans déplacer le disque. La zone sous cette ligne affiche les emojis seuls, centrés et espacés de 4 px. Ils passent à la ligne et leur zone peut défiler si nécessaire. Leur taille est de 140 % de `--text-secondary`, ou 110 % pour les fenêtres d’au plus `64rem`. Les noms restent disponibles au survol et dans le libellé accessible de chaque jour. Le pourcentage d’illumination est réservé à la carte Phase lunaire.
 - **Événements spéciaux.** Le titre court en français est en gras à 85 % de `--text-body`. La description vient à la ligne, à 90 % de `--text-caption` et avec un interligne de 1,2. Le contenu commence en haut de la zone défilante. Les descriptions génériques condensées conservent les précautions d’observation et le JSON expose les textes d’origine de l’API.
 
@@ -38,23 +44,25 @@ Le cache existant a été lu en lecture seule. Les tailles ci-dessous sont des o
 
 ## Contrôle permanent
 
+Le 15 décembre 2026, les essais locaux hors ligne ont réussi avec Python 3.13.5 (177 tests dont 4 photographiques), Node 24.24.0 (30 tests du client et 36 contrôles du relais simulé) et Firefox 153.9.0esr (85 états de bureau, 850 contrôles de titres, 288 mesures responsive sans interface et 300 avec interface). Les 15 captures de bureau comparées avant et après nettoyage CSS sont identiques pixel par pixel hors de la carte Leaflet. Les résultats historiques avec deux états du volet météo restent consignés plus bas.
+
 Depuis `Partie-2`, dans l’environnement Python d’AstroLover, lancer `PYTHONPATH=. python tests/check_firefox_layout.py --desktop-fit`. Le serveur Flask et Firefox communiquent sur localhost avec des réponses simulées. Ce mode impose une surface utile exacte dans Firefox sans interface graphique. Les mesures et captures sont écrites dans `/tmp/astrolover-responsive-surface/`.
 
-Les cinq surfaces testées sont 1920 × 1080, 1440 × 900, 1366 × 768, 1280 × 720 et 901 × 720. Pour chacune, le contrôle mesure 14 états, soit **70 contrôles** au total. Il couvre la référence sans événement, les deux états météo, les chargements de date, les événements courts et longs, une adresse longue, la recherche en cours et son résultat, le secours Compact, la semaine et la météo indisponibles, l’échec HTTP du bulletin et le retour à la semaine précédente. Un exemple de plus de 800 caractères vérifie que la description reste intégrale et que sa carte défile. L’adresse simulée dépasse 300 caractères.
+Les cinq surfaces testées sont 1920 × 1080, 1440 × 900, 1366 × 768, 1280 × 720 et 901 × 720. 17 états par taille, soit 85 contrôles incluant chargement, application, résultat, retour, absence de meilleur lieu et erreur simulée.
 
-Le banc compare les rectangles des blocs principaux obtenus par `getBoundingClientRect()` à taille constante, avec une tolérance inférieure à 0,04 px pour les arrondis sous-pixel. Il vérifie aussi `scrollHeight = clientHeight`, `scrollWidth = clientWidth`, les groupes de hauteur, le rapport 60/40, les 50 % de hauteur météo ouverte et la visibilité de Leaflet, de son attribution, du pied de page et du lien JSON dans les états de référence.
+Le banc compare les rectangles des blocs principaux obtenus par `getBoundingClientRect()` à taille constante, avec une tolérance inférieure à 0,04 px pour les arrondis sous-pixel. Il vérifie aussi `scrollHeight = clientHeight`, `scrollWidth = clientWidth`, les groupes de hauteur, le rapport 60/40, les rectangles de `.forecast-section` et `#map`, la séparation du pied de page et la visibilité de Leaflet, de son attribution, du pied de page et du lien JSON dans les états de référence.
 
-Pour chacun des 70 états, il mesure les neuf titres, soit **630 vérifications typographiques**. Le contrôle exige les neuf libellés attendus. Chaque ligne de texte doit être visible dans sa carte et dans la fenêtre, sans rognage ni recouvrement aux points échantillonnés. Les propriétés calculées doivent être identiques entre titres dans un même état et inclure les majuscules et l’alignement à gauche. Les retraits supérieur et gauche doivent être de 12 px, à la tolérance près. Toute évolution de la grille doit conserver ces contrôles.
+Pour chacun des 85 états, il mesure les dix titres, soit **850 vérifications typographiques**. Le contrôle exige les dix libellés attendus. Chaque ligne de texte doit être visible dans sa carte et dans la fenêtre, sans rognage ni recouvrement aux points échantillonnés. Les propriétés calculées doivent être identiques entre titres dans un même état et inclure les majuscules et l’alignement à gauche. Les retraits supérieur et gauche doivent être de 12 px, à la tolérance près. Toute évolution de la grille doit conserver ces contrôles.
 
-Le banc contrôle également la visibilité du bouton, du curseur et du retour lorsqu’il est proposé, ainsi que l’alignement du bouton et ses retraits de 12 px. Il vérifie le centrage des disques, l’absence de pourcentage dans les cases, sa présence dans la carte Phase lunaire et le rendu des emojis seuls avec leurs noms accessibles. Des exemples couvrent les huit catégories d’événements et le passage du titre à la description dans la carte.
+Le banc contrôle également la visibilité du bouton, du curseur et du retour lorsqu’il est proposé, ainsi que l’alignement du bouton et son retrait droit de 12 px et son retrait inférieur égal au remplissage calculé. Il vérifie le centrage des disques, l’absence de pourcentage dans les cases, sa présence dans la carte Phase lunaire et le rendu des emojis seuls avec leurs noms accessibles. Des exemples couvrent les huit catégories d’événements et le passage du titre à la description dans la carte.
 
-## Matrices responsive et résultat final
+## Historique des matrices antérieures
 
 Depuis `Partie-2`, lancer `PYTHONPATH=. python tests/check_firefox_layout.py` pour la matrice sans interface ou ajouter `--headed` pour la matrice avec interface. Ces deux modes redimensionnent la page de chaque scénario sans rechargement entre les étapes. Les mesures et captures sont écrites respectivement dans `/tmp/astrolover-responsive-viewport/` et `/tmp/astrolover-responsive-fenetre/`.
 
 Le banc relève la taille initiale du conteneur Leaflet. Quand cette taille change, il compare la taille courante à celle observée après l’appel effectif à `invalidateSize()`. Si les dimensions sont déjà correctes à l’initialisation, il peut mesurer la page sans attendre un appel. Le simulateur local fournit l’emoji ☄️ pour les Géminides. Les tests cartographiques JavaScript vérifient les deux routes hebdomadaires, le réglage du rayon sans requête supplémentaire ni recréation de la carte, et le fonctionnement sans Leaflet.
 
-Sous 500 px, le banc dimensionne directement la zone de contenu et vérifie `innerWidth` et `innerHeight` avant de comptabiliser l’étape. Dans chacun des deux modes, les tailles utiles de 320 × 690, 360 × 690, 360 × 900 et 480 × 900 px ont produit 24 contrôles réussis par taille.
+Sous 500 px, le banc dimensionne directement la zone de contenu et vérifie `innerWidth` et `innerHeight` avant de comptabiliser l’étape. Dans chacun des deux modes, les tailles utiles de 320 × 690, 360 × 690, 360 × 900 et 480 × 900 px ont produit 12 contrôles par taille avec la météo permanente (24 lors des anciennes campagnes avec deux états).
 
 | Validation finale | Résultat |
 | --- | --- |
@@ -69,10 +77,10 @@ Sous 500 px, le banc dimensionne directement la zone de contenu et vérifie `inn
 Préparer l’environnement Python à partir de `requirements.txt`, Node.js et Firefox avant de couper l’accès réseau. Depuis `Partie-2`, utiliser les commandes suivantes dans l’environnement de test.
 
 ```bash
-python -m unittest discover -s tests
-node --test tests/*.cjs
-node cloudflare/weather-relay/test-worker.mjs
 PYTHONPATH=. python tests/check_firefox_layout.py --desktop-fit
+python -m unittest discover -s tests
+for f in tests/*.cjs; do node "$f" || exit 1; done
+node cloudflare/weather-relay/test-worker.mjs
 PYTHONPATH=. python tests/check_firefox_layout.py
 PYTHONPATH=. python tests/check_firefox_layout.py --headed
 ```

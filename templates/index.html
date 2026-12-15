@@ -26,6 +26,7 @@
         </header>
 
         <aside class="panel" aria-label="Observation">
+          <div class="solar-photo-layer" aria-hidden="true"></div>
           <div class="selection">
             <section class="selection-card" tabindex="0" aria-labelledby="place-title" aria-live="polite">
               <h2 id="place-title" class="block-title">Lieu choisi</h2>
@@ -49,52 +50,51 @@
           </div>
 
           <section class="recommendation-section" aria-live="polite">
-            <h2 class="block-title">Créneau conseillé</h2>
-            <div class="recommendation-content block-body" tabindex="0">
-              <div class="recommendation-summary">
+            <section class="recommendation-card" aria-labelledby="recommendation-heading">
+              <h2 id="recommendation-heading" class="block-title">Créneau conseillé</h2>
+              <div class="recommendation-content block-body" tabindex="0">
                 <h2 id="recommendation-time">En attente des prévisions</h2>
                 <p id="recommendation-explanation" class="supporting"></p>
               </div>
-              <hr class="search-divider">
+            </section>
+            <section class="search-card" aria-labelledby="search-heading">
               <div class="search-heading">
-                <h3 id="search-heading">Rechercher un meilleur endroit</h3>
+                <h2 id="search-heading" class="block-title">Rechercher un meilleur endroit</h2>
                 <output id="search-radius-value" for="search-radius">5 km</output>
               </div>
               <p id="search-status" class="search-status" role="status" aria-live="polite"></p>
-            </div>
-            <div class="recommendation-actions">
-              <button id="return-location" class="return-location" type="button" hidden>Retour au lieu initial</button>
-              <div class="search-controls">
-                <span aria-hidden="true">1 km</span>
-                <input id="search-radius" type="range" min="1" max="50" step="1" value="5" aria-label="Rayon de recherche">
-                <span aria-hidden="true">50 km</span>
-                <button id="search-button" class="search-button" type="button" aria-busy="false">Trouver un meilleur endroit</button>
+              <div class="search-row">
+                <div class="search-controls">
+                  <span aria-hidden="true">1 km</span>
+                  <input id="search-radius" type="range" min="1" max="50" step="1" value="5" aria-label="Rayon de recherche">
+                  <span aria-hidden="true">50 km</span>
+                </div>
+                <div class="recommendation-actions">
+                  <button id="return-location" class="return-location" type="button" hidden>Retour au lieu initial</button>
+                  <button id="search-button" class="search-button" type="button" aria-busy="false">Trouver un meilleur endroit</button>
+                </div>
               </div>
-            </div>
+            </section>
           </section>
 
           <div class="panel-bottom">
-            <details class="forecast-section">
-              <summary class="forecast-toggle" aria-labelledby="forecast-heading">
+            <section class="forecast-section" aria-labelledby="forecast-heading">
+              <div class="forecast-toggle">
                 <span class="forecast-label">
                   <span id="forecast-heading" class="block-title">Prévisions météo</span>
                   <span class="forecast-guide">Ciel dégagé prévu par heure, en pourcentage.</span>
                 </span>
-                <span class="forecast-chevron" aria-hidden="true">⌄</span>
-              </summary>
+              </div>
               <div id="chart" class="chart" role="list" aria-label="Prévisions horaires de ciel dégagé">
                 <p class="empty-state">Choisissez un lieu pour charger les prévisions.</p>
               </div>
               <p id="coverage" class="status" aria-live="polite"></p>
-            </details>
+            </section>
 
-            <footer class="panel-footer">
-              <p>Les prévisions décrivent la couverture nuageuse, pas la visibilité garantie des étoiles.</p>
-              <a id="api-link" hidden>Voir l’API JSON</a>
-            </footer>
           </div>
         </aside>
         <section class="content-space" aria-label="Calendrier astronomique">
+          <div class="moon-photo-layer" aria-hidden="true"></div>
           <div class="calendar">
             <h2 id="event-summary-date" class="block-title">Événements astronomiques</h2>
             <header class="calendar-header">
@@ -148,9 +148,14 @@
             <div id="map" role="region" aria-label="Sélection sur la carte" data-tile-url="{{ map_tile_url }}" data-map-attribution="{{ map_attribution|default('')|e }}" data-geocode-enabled="{{ 'true' if geocode_enabled else 'false' }}"></div>
           </section>
         </section>
+        <footer class="panel-footer">
+          <p>Les prévisions décrivent la couverture nuageuse, pas la visibilité garantie des étoiles.</p>
+          <a id="api-link" hidden>Voir l’API JSON</a>
+        </footer>
       </div>
     </main>
     <script src="{{ url_for('static', filename='vendor/leaflet-1.9.4/leaflet.js') }}"></script>
     <script src="{{ url_for('static', filename='app.js') }}"></script>
+    <script src="{{ url_for('static', filename='moon-mask.js') }}"></script>
   </body>
 </html>

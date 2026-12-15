@@ -1,6 +1,22 @@
 # Suivi des optimisations AstroLover
 
-Les entrées de ce journal conservent les décisions et résultats de chaque étape. La hauteur de référence Leaflet de 40 vh, le redimensionnement des rangées à l’ouverture de la météo et l’agrandissement de la grille en présence d’un événement long décrivent des versions antérieures. [Règles actuelles de l’interface](#état-actuel-après-la-sauvegarde-stable)
+## Référence graphique
+
+Le 15 décembre 2026, les essais locaux hors ligne ont réussi avec Python 3.13.5 (177 tests dont 4 photographiques), Node 24.24.0 (30 tests du client et 36 contrôles du relais simulé) et Firefox 153.9.0esr (85 états de bureau, 850 contrôles de titres, 288 mesures responsive sans interface et 300 avec interface). Les 15 captures de bureau comparées avant et après nettoyage CSS sont identiques pixel par pixel hors de la carte Leaflet. Les résultats historiques avec deux états du volet météo restent consignés plus bas.
+
+Audit local du 15 décembre 2026 sur la base de `4def133`. Sur bureau, Lieu et Date s’alignent sur le calendrier, Créneau sur Soleil et Recherche sur Événements spéciaux. Le pied commun se trouve 12 px sous la météo permanente et la carte. Les entrées suivantes décrivent les étapes historiques, y compris le volet repliable et la duplication solaire désormais résolue.
+
+Le panneau temporaire a été retiré. Les anciennes déclarations de photographies par carte, neutralisées dans la cascade, ont été supprimées. Les deux masques sont vérifiés dans Firefox. Le cadrage vertical solaire suit le tiers supérieur du créneau. [Formules, voiles et limites sur mobile](tests/layout-stability.md#stabilité-de-la-grille-astrolover).
+
+## 15 décembre 2026 — Fond commun et découpage solaire
+
+La carte Date utilisait une origine horizontale différente de Lieu, répétant une portion du soleil à 1280 × 720. Une seule couche solaire non répétée est désormais découpée sur les cinq cartes. Le fond commun #203c4d remplace les deux bleus des espacements. Le contrôle Firefox vérifie la source unique et le masque. Après la campagne bureau, le test photographique échantillonne les gouttières des PNG avec ImageMagick.
+
+## 15 décembre 2026 — Créneau et pied de page
+
+Le groupe horaire et description est centré sous son titre. Les deux titres de gauche reprennent #465b6a. Suppression de l’ombre interne de l’ancien conteneur et du pied absolu qui recouvrait la météo. Une rangée commune accueille désormais l’avertissement et le lien JSON. À 1280 × 720, les deux surfaces commencent toujours à 478,93 px et mesurent 610 × 182,53 px, avec 12 px avant le pied. Firefox hors ligne : 85 contrôles bureau et 288 responsive réussis. Les cadrages fixes sont conservés. À 1280 px, l’éclipse est visible deux fois dans la première rangée, limite du découpage solaire existant.
+
+Les entrées de ce journal conservent les décisions et résultats de chaque étape. La hauteur de référence Leaflet de 40 vh, le redimensionnement des rangées à l’ouverture de la météo et l’agrandissement de la grille en présence d’un événement long décrivent des versions antérieures. [Règles actuelles de l’interface](#référence-graphique)
 
 ## Point de reprise — 11 décembre 2026
 
@@ -1744,7 +1760,7 @@ La hauteur du document suit le contenu si son minimum ne tient plus dans la fen�
 
 > État de la mise en page lors de la précédente actualisation. La section « Validation finale de l’interface » ci-dessous consigne les règles qui ont évolué depuis, notamment le rendu du calendrier et les contrôles Firefox.
 
-Référence de comparaison GitLab `22ad312` et miroir GitHub `e2dfe86`. Les étapes ci-dessus conservent leurs résultats d’origine. La mise en page actuelle de `Partie-2` applique les règles suivantes.
+Référence de comparaison GitLab `22ad312` et miroir GitHub `e2dfe86`. Les étapes ci-dessus conservent leurs résultats d’origine. La mise en page de cette ancienne révision appliquait les règles suivantes.
 
 - **Cartes astronomiques.** Le bloc lunaire sous la météo a laissé place à deux cartes à droite, parmi quatre cartes sous le calendrier. Soleil et Événements spéciaux occupent la sous-colonne de gauche en 60/40. Phase lunaire et Lune occupent celle de droite en 40/60. Les sous-colonnes ont les mêmes largeur et hauteur. La gouttière de 12 px est déduite avant le partage. Soleil et Lune présentent coucher et lever avec icônes et dates locales. Les horaires lunaires conservent la journée civile locale et les trois états. La carte de phase présente le disque, le nom complet, l’illumination et « À midi local ».
 - **Phases du calendrier.** `GET /api/v1/lunar-phases` réemploie le calcul Astronomy Engine du bulletin pour les sept dates visibles, à midi dans le fuseau demandé. Il renvoie angle et fraction éclairée, avec des valeurs nulles si le calcul est indisponible. Le navigateur conserve jusqu’à 24 entrées indexées par début de semaine et fuseau IANA et mutualise les requêtes simultanées pour une même clé. Le disque et le pourcentage sont rendus de la même façon que dans la carte Phase lunaire. Les indicateurs d’événements subsistent et leurs indisponibilités sont indépendantes. Il n’y a ni calcul d’horizon ni appel fournisseur pour cette route.
